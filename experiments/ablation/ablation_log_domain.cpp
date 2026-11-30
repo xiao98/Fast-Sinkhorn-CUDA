@@ -140,7 +140,7 @@ std::vector<float> makeGaussian(int n, float center, float sigma) {
 int main() {
     const int N = 1024;
     const int max_iter = 2000;
-    const float threshold = 1e-6f;
+    const float threshold = 1e-5f;
     const int warmup = 3;
     const int runs = 10;
 

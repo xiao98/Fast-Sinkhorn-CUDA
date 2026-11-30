@@ -11,6 +11,7 @@
  *   6. Agreement with a double-precision CPU reference (rectangular n != m)
  *   7. solveFromPoints agrees with solve on the same cost
  *   8. Invalid arguments are rejected
+ *   9. Unreachable thresholds stop at the float32 precision floor
  */
 
 #include "sinkhorn/sinkhorn_solver.h"
@@ -326,6 +327,26 @@ void testSolveFromPoints() {
     TEST_ASSERT(rel < 1e-4f, "solveFromPoints matches solve");
 }
 
+void testPrecisionFloor() {
+    printf("\n--- Test 9: Unreachable threshold stops at the float32 floor ---\n");
+    const int N = 256;
+    auto mu = makeGaussian(N, 0.3f, 0.08f);
+    auto nu = makeGaussian(N, 0.7f, 0.08f);
+    auto C = makeGridCost(N);
+
+    SinkhornConfig config = makeConfig(0.01f);
+    config.convergence_threshold = 1e-12f;  // far below float32 resolution
+    config.max_iterations = 5000;
+    SinkhornSolver solver(config);
+    auto result = solver.solve(mu, nu, C, N, N);
+    printf("    iterations=%d error=%.2e\n", result.iterations, result.marginal_error);
+
+    TEST_ASSERT(!result.converged && result.precision_limited,
+                "Flagged as precision-limited, not converged");
+    TEST_ASSERT(result.iterations < 500, "Stopped early instead of running max_iterations");
+    TEST_ASSERT(result.marginal_error < 1e-5f, "Error at the floor is still small");
+}
+
 void testInvalidArguments() {
     printf("\n--- Test 8: Invalid arguments ---\n");
     auto mu = makeUniform(4);
@@ -364,6 +385,7 @@ int main() {
     testAgainstReference();
     testSolveFromPoints();
     testInvalidArguments();
+    testPrecisionFloor();
 
     printf("\n╔══════════════════════════════════════════════════════════════╗\n");
     printf("║  Results: %d passed, %d failed                              ║\n",

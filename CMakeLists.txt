@@ -99,6 +99,10 @@ target_link_libraries(ablation_block_size PRIVATE fast_sinkhorn)
 add_executable(ablation_check_interval experiments/ablation/ablation_check_interval.cpp)
 target_link_libraries(ablation_check_interval PRIVATE fast_sinkhorn)
 
+# Per-kernel timing (row-wise alpha vs column-wise beta update)
+add_executable(kernel_timing experiments/ablation/kernel_timing.cpp)
+target_link_libraries(kernel_timing PRIVATE fast_sinkhorn)
+
 # Stability experiment
 add_executable(stability_epsilon experiments/stability/stability_epsilon.cpp)
 target_link_libraries(stability_epsilon PRIVATE fast_sinkhorn)

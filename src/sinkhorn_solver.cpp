@@ -13,6 +13,7 @@
 #include <cuda_runtime.h>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <stdexcept>
 
 // ============================================================================
@@ -169,6 +170,13 @@ struct SinkhornSolver::Impl {
         // ================================================================
         // Main Sinkhorn Loop
         // ================================================================
+        // Stagnation tracking: in float32 the marginal error cannot go below
+        // a floor of roughly 1e-7 * max|potential| / ε. Once it stops improving
+        // further iterations are wasted, so we stop and flag the result.
+        const int kStallWindow = 50;      // iterations without improvement
+        float best_error = std::numeric_limits<float>::infinity();
+        int best_iter = 0;
+
         int iter = 0;
         for (; iter < config.max_iterations; ++iter) {
 
@@ -194,6 +202,15 @@ struct SinkhornSolver::Impl {
 
                 if (error < config.convergence_threshold) {
                     result.converged = true;
+                    ++iter;
+                    break;
+                }
+
+                if (error < 0.99f * best_error) {
+                    best_error = error;
+                    best_iter = iter;
+                } else if (iter - best_iter >= kStallWindow) {
+                    result.precision_limited = true;
                     ++iter;
                     break;
                 }
