@@ -6,7 +6,7 @@ A lightweight, highly optimized C++/CUDA library for computing **regularized opt
 
 ## ✨ Features
 
-- **High Performance** — Custom CUDA kernels with warp-level reductions (`__shfl_down_sync`), one block per row/column
+- **High Performance** — Custom CUDA kernels: memory-coalesced access for both row and column reductions, single-pass LogSumExp, warp-level reductions (`__shfl_down_sync`)
 - **Numerically Stable** — Log-domain Sinkhorn algorithm prevents overflow/underflow for small regularization ε
 - **Complete Math** — Full derivation from the Kantorovich problem through entropic regularization to GPU-optimized algorithm ([docs/math_derivation.md](docs/math_derivation.md))
 - **GPU Memory Profiling** — Built-in `cudaMemGetInfo` memory tracking and `cudaEvent` timing with formatted reports
@@ -90,26 +90,44 @@ python ../scripts/compare_with_pot.py
 ## 📊 Performance
 
 Measured on an NVIDIA Tesla T4 (Google Colab), ε = 0.01, convergence threshold 1e-5
-(`experiments/data/baseline_ours.csv`, mean of 10 runs):
+(`experiments/data/baseline_ours.csv`, mean of 10 runs, 20 iterations each):
 
-| N | Cost Matrix | Time (ms) | Iterations | vs. PyTorch log-Sinkhorn (same T4) | vs. POT (CPU) |
-|---|-------------|-----------|------------|------------------------------------|---------------|
-| 256 | 0.25 MB | 0.33 | 20 | 32× | 10× |
-| 1024 | 4 MB | 2.3 | 20 | 16× | 24× |
-| 2048 | 16 MB | 9.8 | 20 | 14× | 26× |
-| 4096 | 64 MB | 40 | 20 | 13× | 27× |
-| 8192 | 256 MB | 206 | 20 | 11× | 22× |
+| N | Cost Matrix | Time (ms) | vs. PyTorch log-Sinkhorn (T4) | vs. POT (CPU) |
+|---|-------------|-----------|-------------------------------|---------------|
+| 256 | 0.25 MB | 0.40 | 26× | 8× |
+| 1024 | 4 MB | 0.90 | 41× | 61× |
+| 2048 | 16 MB | 3.3 | 42× | 78× |
+| 4096 | 64 MB | 12.3 | 43× | 89× |
+| 8192 | 256 MB | 47.8 | 46× | 93× |
+| 16384 | 1 GB | 204 | – | – |
 
-The baselines use their own stopping rules (the PyTorch baseline runs 30 iterations), so
-per iteration the speedup over PyTorch is about 7–11× for N ≥ 512. Run `./benchmark` for your hardware.
+The baseline timings come from an earlier session and use their own stopping rules (the PyTorch
+baseline runs 30 iterations vs. our 20), so read the ratios as indicative: per iteration the
+speedup over PyTorch is roughly two thirds of the figure shown. Run `./benchmark` for your hardware.
+
+### Where the speed comes from
+
+The first version gave each row (α update) and each column (β update) its own block. Profiling
+the two kernels separately (`./kernel_timing`) showed the β update was 3–4× slower than the α
+update: the cost matrix is row-major, so walking down a column touches a new cache line per element.
+
+| Change | Effect (T4) |
+|--------|-------------|
+| β update: each thread owns a column and a 64-row chunk, so warps read contiguous segments | β kernel 4.1–6.2× faster (`ablation_beta_access`) |
+| α update: single-pass online LogSumExp instead of a max pass plus a sum pass | α kernel 1.9× faster at N = 8192 |
+| Both together, full solve | 2.5× (N = 1024), 3.0× (N = 2048), 4.3× (N = 8192), 5.3× (N = 16384) |
+
+A one-thread-per-column kernel without row chunks was *slower* than the original for N ≤ 2048;
+the chunking is what makes the coalesced layout pay off. For comparison, warp-shuffle reductions
+versus shared-memory-only reductions were worth 1.2×.
 
 **Known limitations**
 
 - Single precision: the attainable marginal error has a floor (≈3e-7 for N=256, ≈2e-6 for
   N=4096, ≈4e-6 for ε=0.001). If `convergence_threshold` is below it, the solver stops when
   the error stagnates and sets `SinkhornResult::stalled`.
-- The β update reads the row-major cost matrix column-wise and is 3–4× slower than the
-  α update (`./kernel_timing`).
+- Measured on one GPU model and one problem family (1D grid, Gaussian marginals, squared cost).
+- `paper/` describes and reports the first kernel version; see `experiments/data/README.md`.
 
 ## 🧮 GPU Memory Analysis
 
