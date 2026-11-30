@@ -40,6 +40,8 @@ class MemoryProfiler {
 public:
     MemoryProfiler();
     ~MemoryProfiler();
+    MemoryProfiler(const MemoryProfiler&) = delete;
+    MemoryProfiler& operator=(const MemoryProfiler&) = delete;
 
     /// Record a memory snapshot with a label
     void snapshot(const std::string& label);

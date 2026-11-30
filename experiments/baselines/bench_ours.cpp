@@ -91,8 +91,6 @@ int main() {
     printf("  SM count:           %d\n", prop.multiProcessorCount);
     printf("  Global memory:      %.0f MB\n",
            prop.totalGlobalMem / (1024.0 * 1024.0));
-    printf("  Memory bandwidth:   %.0f GB/s\n",
-           2.0 * prop.memoryClockRate * (prop.memoryBusWidth / 8) / 1.0e6);
     printf("\n");
 
     // ------------------------------------------------------------------
@@ -148,7 +146,7 @@ int main() {
             SinkhornConfig config;
             config.epsilon                   = eps;
             config.max_iterations            = 5000;
-            config.convergence_threshold     = 1e-6f;
+            config.convergence_threshold     = 1e-5f;
             config.convergence_check_interval = 20;
             config.verbose                   = false;
             config.enable_profiling          = true;

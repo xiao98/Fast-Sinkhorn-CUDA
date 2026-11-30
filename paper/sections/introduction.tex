@@ -22,7 +22,7 @@ We present \textsc{FastSinkhorn}, a lightweight CUDA C++ library for entropic re
 \begin{enumerate}
     \item \textbf{Numerically stable GPU solver.} A log-domain Sinkhorn implementation with a two-pass LogSumExp reduction that operates entirely in log-space, handling regularization parameters as small as $\varepsilon = 10^{-4}$ without numerical failure.
 
-    \item \textbf{Warp-level GPU optimizations.} We exploit CUDA warp shuffle instructions (\texttt{\_\_shfl\_down\_sync}) for intra-warp reductions, combined with shared memory for cross-warp communication. This hierarchical reduction eliminates shared-memory bank conflicts within warps and reduces synchronization overhead by $1.93\times$ compared to pure shared-memory reductions.
+    \item \textbf{Warp-level GPU optimizations.} We exploit CUDA warp shuffle instructions (\texttt{\_\_shfl\_down\_sync}) for intra-warp reductions, combined with shared memory for cross-warp communication. This hierarchical reduction eliminates shared-memory bank conflicts within warps and makes the full solve $1.2\times$ faster than with pure shared-memory reductions.
 
     \item \textbf{Comprehensive evaluation.} We provide extensive benchmarks against POT~\citep{flamary2021pot}, GeomLoss~\citep{feydy2019interpolating}, and PyTorch-based solvers, along with ablation studies quantifying the contribution of each optimization, numerical stability analysis, and real-world applications in image color transfer and point cloud matching.
 \end{enumerate}

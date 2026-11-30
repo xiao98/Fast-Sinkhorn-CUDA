@@ -221,7 +221,7 @@ int main() {
     const int N = 2048;
     const float eps = 0.01f;
     const int max_iter = 2000;
-    const float threshold = 1e-6f;
+    const float threshold = 1e-5f;
     const int check_interval = 10;
     const int warmup = 3, runs = 10;
 

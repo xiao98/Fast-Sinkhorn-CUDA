@@ -2,11 +2,15 @@
 \toprule
 \textbf{Configuration} & \textbf{Time (ms)} & \textbf{Slowdown} \\
 \midrule
-Full system (ours) & 14.8 & 1.00$\times$ \\
-Shared-mem only (no warp shuffle) & 28.5 & 1.93$\times$ \\
-Standard domain (no log-LSE) & 16.9 & 1.14$\times$ \\
-Block size = 64 & 21.1 & 1.42$\times$ \\
-Block size = 512 & 16.8 & 1.14$\times$ \\
-Check every iter & 24.8 & 1.68$\times$ \\
+Full system (ours) & 11.0 & 1.00$\times$ \\
+Shared-mem only (no warp shuffle) & 13.3 & 1.21$\times$ \\
+Block size = 256 (ref.) & 12.7 & 1.00$\times$ \\
+Block size = 64 & 14.1 & 1.11$\times$ \\
+Block size = 128 & 12.4 & 0.98$\times$ \\
+Block size = 512 & 12.9 & 1.02$\times$ \\
+Check every 10 (ref.) & 10.9 & 1.00$\times$ \\
+Check every iter & 11.2 & 1.03$\times$ \\
+Check every 5 & 11.1 & 1.02$\times$ \\
+Check every 50 & 29.5 & 2.72$\times$ \\
 \bottomrule
 \end{tabular}

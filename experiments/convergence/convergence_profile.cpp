@@ -238,7 +238,7 @@ int main() {
     // ------------------------------------------------------------------
     const std::vector<int>   sizes    = {256, 1024, 4096};
     const std::vector<float> epsilons = {0.1f, 0.01f, 0.001f};
-    const int kMaxIter       = 5000;
+    const int kMaxIter       = 300;   // every configuration reaches its float32 floor well before this
     const int kCheckInterval = 10;
 
     // ------------------------------------------------------------------

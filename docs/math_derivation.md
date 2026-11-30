@@ -182,7 +182,7 @@ Result: max_val + log(sum_val)
 Using `__shfl_down_sync` (warp shuffle) instead of shared memory provides:
 - No shared memory bank conflicts
 - No `__syncthreads()` barrier within a warp
-- ~2× faster than shared memory reduction for warp-level operations
+- About 1.2× faster full solve than a shared-memory-only reduction (measured on a T4, N=2048)
 
 ### 5.3 Memory Layout
 

@@ -16,6 +16,7 @@
 
 #include "sinkhorn/sinkhorn_solver.h"
 #include "sinkhorn/config.h"
+#include <cuda_runtime.h>
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -105,8 +106,6 @@ int main() {
     printf("  Compute capability: %d.%d\n", prop.major, prop.minor);
     printf("  SM count:           %d\n", prop.multiProcessorCount);
     printf("  Global memory:      %.0f MB\n", prop.totalGlobalMem / (1024.0 * 1024.0));
-    printf("  Memory bandwidth:   %.0f GB/s\n",
-           2.0 * prop.memoryClockRate * (prop.memoryBusWidth / 8) / 1.0e6);
     printf("\n");
 
     const float epsilon = 0.01f;

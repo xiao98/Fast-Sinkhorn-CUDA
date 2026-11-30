@@ -3,39 +3,25 @@
  * @brief CUDA kernels for pairwise cost matrix computation.
  *
  * Implements efficient GPU computation of distance matrices between
- * point clouds. Uses tiled computation for cache efficiency.
+ * point clouds, one thread per matrix element.
  */
 
 #include "sinkhorn/cost_matrix.h"
 #include "sinkhorn/config.h"
+#include "cuda_check.h"
 #include <cuda_runtime.h>
 #include <cstdio>
 
 namespace fastsinkhorn {
 
 // ============================================================================
-// CUDA Error Checking
-// ============================================================================
-
-#define CUDA_CHECK(call)                                                     \
-    do {                                                                     \
-        cudaError_t err = call;                                              \
-        if (err != cudaSuccess) {                                            \
-            fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__, __LINE__, \
-                    cudaGetErrorString(err));                                 \
-            exit(EXIT_FAILURE);                                              \
-        }                                                                    \
-    } while (0)
-
-// ============================================================================
 // Squared Euclidean Cost Kernel
 // ============================================================================
 
 /**
- * @brief Compute C_{ij} = ||X_i - Y_j||² using tiled shared memory.
+ * @brief Compute C_{ij} = ||X_i - Y_j||².
  *
- * Each thread computes one element of the cost matrix. For high-dimensional
- * data, we tile along the dimension axis to fit into shared memory.
+ * Each thread computes one element of the cost matrix.
  *
  * Grid:  (ceil(m/TILE), ceil(n/TILE))
  * Block: (TILE, TILE)
@@ -55,11 +41,11 @@ __global__ void squaredEuclideanCostKernel(
 
     // Accumulate squared differences across dimensions
     for (int k = 0; k < dim; ++k) {
-        float diff = X[i * dim + k] - Y[j * dim + k];
+        float diff = X[static_cast<size_t>(i) * dim + k] - Y[static_cast<size_t>(j) * dim + k];
         dist += diff * diff;
     }
 
-    C[i * m + j] = dist;
+    C[static_cast<size_t>(i) * m + j] = dist;
 }
 
 void computeSquaredEuclideanCost(
@@ -97,7 +83,7 @@ __global__ void uniformGridCostKernel(
     float yj = (m > 1) ? static_cast<float>(j) / (m - 1) : 0.0f;
     float diff = xi - yj;
 
-    C[i * m + j] = diff * diff;
+    C[static_cast<size_t>(i) * m + j] = diff * diff;
 }
 
 void computeUniformGridCost(float* d_C, int n, int m) {

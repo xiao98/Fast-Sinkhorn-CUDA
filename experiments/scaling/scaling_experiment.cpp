@@ -149,7 +149,7 @@ int main() {
         SinkhornConfig config;
         config.epsilon                   = epsilon;
         config.max_iterations            = 5000;
-        config.convergence_threshold     = 1e-6f;
+        config.convergence_threshold     = 1e-5f;
         config.convergence_check_interval = 20;
         config.verbose                   = false;
         config.enable_profiling          = true;

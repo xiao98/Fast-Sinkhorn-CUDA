@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
 project(FastSinkhornCUDA LANGUAGES CXX CUDA)
 
+# Provides CUDA::cudart and the CUDA include path for the host-side .cpp files
+find_package(CUDAToolkit REQUIRED)
+
 # ============================================================================
 # Build Configuration
 # ============================================================================
@@ -65,6 +68,9 @@ target_link_libraries(benchmark PRIVATE fast_sinkhorn)
 add_executable(test_sinkhorn tests/test_sinkhorn.cpp)
 target_link_libraries(test_sinkhorn PRIVATE fast_sinkhorn)
 
+enable_testing()
+add_test(NAME test_sinkhorn COMMAND test_sinkhorn)
+
 # ============================================================================
 # Experiments (for paper)
 # ============================================================================
@@ -92,6 +98,10 @@ target_link_libraries(ablation_block_size PRIVATE fast_sinkhorn)
 # Ablation: convergence check interval
 add_executable(ablation_check_interval experiments/ablation/ablation_check_interval.cpp)
 target_link_libraries(ablation_check_interval PRIVATE fast_sinkhorn)
+
+# Per-kernel timing (row-wise alpha vs column-wise beta update)
+add_executable(kernel_timing experiments/ablation/kernel_timing.cpp)
+target_link_libraries(kernel_timing PRIVATE fast_sinkhorn)
 
 # Stability experiment
 add_executable(stability_epsilon experiments/stability/stability_epsilon.cpp)

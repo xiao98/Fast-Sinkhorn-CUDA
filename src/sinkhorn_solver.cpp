@@ -9,26 +9,12 @@
 #include "sinkhorn/sinkhorn_solver.h"
 #include "sinkhorn/cost_matrix.h"
 #include "sinkhorn/memory_profiler.h"
+#include "cuda_check.h"
 #include <cuda_runtime.h>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
-#include <algorithm>
-#include <numeric>
-
-// ============================================================================
-// CUDA Error Checking
-// ============================================================================
-
-#define CUDA_CHECK(call)                                                     \
-    do {                                                                     \
-        cudaError_t err = call;                                              \
-        if (err != cudaSuccess) {                                            \
-            fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__, __LINE__, \
-                    cudaGetErrorString(err));                                 \
-            exit(EXIT_FAILURE);                                              \
-        }                                                                    \
-    } while (0)
+#include <limits>
+#include <stdexcept>
 
 // ============================================================================
 // Forward declarations of kernel launchers (defined in sinkhorn_kernel.cu)
@@ -80,6 +66,9 @@ struct SinkhornSolver::Impl {
     float* d_errors  = nullptr;  // Per-row marginal errors [n]
     float* d_scalar  = nullptr;  // Scalar workspace [1]
 
+    // Host copies of the marginals (for the dual objective)
+    std::vector<float> h_mu, h_nu;
+
     // Problem dimensions
     int n_ = 0;
     int m_ = 0;
@@ -88,6 +77,12 @@ struct SinkhornSolver::Impl {
     cudaEvent_t start_event, stop_event;
 
     Impl(const SinkhornConfig& cfg) : config(cfg) {
+        if (!(config.epsilon > 0.0f))
+            throw std::invalid_argument("SinkhornConfig: epsilon must be > 0");
+        if (config.max_iterations < 0)
+            throw std::invalid_argument("SinkhornConfig: max_iterations must be >= 0");
+        if (config.convergence_check_interval < 1)
+            throw std::invalid_argument("SinkhornConfig: convergence_check_interval must be >= 1");
         CUDA_CHECK(cudaEventCreate(&start_event));
         CUDA_CHECK(cudaEventCreate(&stop_event));
     }
@@ -103,7 +98,7 @@ struct SinkhornSolver::Impl {
         n_ = n;
         m_ = m;
 
-        CUDA_CHECK(cudaMalloc(&d_C,      n * m * sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&d_C,      static_cast<size_t>(n) * m * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&d_mu,     n * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&d_nu,     m * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&d_log_mu, n * sizeof(float)));
@@ -132,9 +127,22 @@ struct SinkhornSolver::Impl {
         if (d_beta)   { cudaFree(d_beta);   d_beta = nullptr; }
         if (d_errors) { cudaFree(d_errors); d_errors = nullptr; }
         if (d_scalar) { cudaFree(d_scalar); d_scalar = nullptr; }
+        n_ = 0;
+        m_ = 0;
+    }
+
+    void validateSizes(const std::vector<float>& mu, const std::vector<float>& nu,
+                       int n, int m) const {
+        if (n <= 0 || m <= 0)
+            throw std::invalid_argument("Sinkhorn: n and m must be positive");
+        if (mu.size() != static_cast<size_t>(n) || nu.size() != static_cast<size_t>(m))
+            throw std::invalid_argument("Sinkhorn: mu/nu sizes do not match n/m");
     }
 
     void uploadDistributions(const std::vector<float>& mu, const std::vector<float>& nu) {
+        h_mu = mu;
+        h_nu = nu;
+
         // Upload raw distributions
         CUDA_CHECK(cudaMemcpy(d_mu, mu.data(), n_ * sizeof(float), cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(d_nu, nu.data(), m_ * sizeof(float), cudaMemcpyHostToDevice));
@@ -162,6 +170,14 @@ struct SinkhornSolver::Impl {
         // ================================================================
         // Main Sinkhorn Loop
         // ================================================================
+        // Stagnation tracking: in float32 the marginal error cannot go below
+        // a floor of roughly 1e-7 * max|potential| / ε. Once it stops improving
+        // further iterations are wasted, so we stop and flag the result.
+        const int kStallWindow = 50;      // iterations without improvement
+        const float kStallMaxError = 1e-3f;  // never cut off a slow start
+        float best_error = std::numeric_limits<float>::infinity();
+        int best_iter = 0;
+
         int iter = 0;
         for (; iter < config.max_iterations; ++iter) {
 
@@ -190,9 +206,29 @@ struct SinkhornSolver::Impl {
                     ++iter;
                     break;
                 }
+
+                if (error < 0.99f * best_error) {
+                    best_error = error;
+                    best_iter = iter;
+                } else if (best_error < kStallMaxError && iter - best_iter >= kStallWindow) {
+                    result.stalled = true;
+                    ++iter;
+                    break;
+                }
             }
         }
         result.iterations = iter;
+
+        // If the loop ended without a convergence check on the final iterate
+        // (max_iterations not a multiple of the check interval), do one now so
+        // marginal_error / converged describe the returned potentials.
+        if (!result.converged && iter > 0 &&
+            iter % config.convergence_check_interval != 0) {
+            result.marginal_error = launchComputeMarginalError(
+                d_C, d_alpha, d_beta, d_log_mu, d_log_nu, d_mu,
+                d_errors, d_scalar, n_, m_, eps);
+            result.converged = result.marginal_error < config.convergence_threshold;
+        }
 
         // ================================================================
         // Compute transport cost
@@ -201,13 +237,15 @@ struct SinkhornSolver::Impl {
             d_C, d_alpha, d_beta, d_log_mu, d_log_nu,
             d_errors, d_scalar, n_, m_, eps);
 
-        // Sinkhorn distance = transport_cost (the regularized objective)
-        result.sinkhorn_distance = result.transport_cost;
-
         // Stop timing
         CUDA_CHECK(cudaEventRecord(stop_event));
         CUDA_CHECK(cudaEventSynchronize(stop_event));
         CUDA_CHECK(cudaEventElapsedTime(&result.elapsed_ms, start_event, stop_event));
+
+        // Regularized objective <C,π> + ε·KL(π | μ⊗ν), evaluated through the
+        // dual: <α,μ> + <β,ν>. The remaining dual term ε·(1 - Σπ) vanishes
+        // because the β update just made the column marginals exact.
+        result.sinkhorn_distance = dualObjective();
 
         if (config.enable_profiling) {
             profiler.snapshot("After iterations");
@@ -215,6 +253,16 @@ struct SinkhornSolver::Impl {
         }
 
         return result;
+    }
+
+    float dualObjective() {
+        std::vector<float> a(n_), b(m_);
+        CUDA_CHECK(cudaMemcpy(a.data(), d_alpha, n_ * sizeof(float), cudaMemcpyDeviceToHost));
+        CUDA_CHECK(cudaMemcpy(b.data(), d_beta,  m_ * sizeof(float), cudaMemcpyDeviceToHost));
+        double obj = 0.0;
+        for (int i = 0; i < n_; ++i) obj += static_cast<double>(a[i]) * h_mu[i];
+        for (int j = 0; j < m_; ++j) obj += static_cast<double>(b[j]) * h_nu[j];
+        return static_cast<float>(obj);
     }
 };
 
@@ -245,11 +293,16 @@ SinkhornResult SinkhornSolver::solve(
     const std::vector<float>& C,
     int n, int m)
 {
+    pImpl_->validateSizes(mu, nu, n, m);
+    const size_t nm = static_cast<size_t>(n) * m;
+    if (C.size() != nm)
+        throw std::invalid_argument("Sinkhorn: cost matrix size must be n*m");
+
     // Allocate GPU memory
     pImpl_->allocateDevice(n, m);
 
     // Upload cost matrix
-    CUDA_CHECK(cudaMemcpy(pImpl_->d_C, C.data(), n * m * sizeof(float),
+    CUDA_CHECK(cudaMemcpy(pImpl_->d_C, C.data(), nm * sizeof(float),
                            cudaMemcpyHostToDevice));
 
     // Upload distributions
@@ -266,16 +319,22 @@ SinkhornResult SinkhornSolver::solveFromPoints(
     const std::vector<float>& Y,
     int n, int m, int dim)
 {
+    pImpl_->validateSizes(mu, nu, n, m);
+    const size_t x_count = static_cast<size_t>(n) * dim;
+    const size_t y_count = static_cast<size_t>(m) * dim;
+    if (dim <= 0 || X.size() != x_count || Y.size() != y_count)
+        throw std::invalid_argument("Sinkhorn: X/Y sizes must be n*dim and m*dim");
+
     // Allocate GPU memory
     pImpl_->allocateDevice(n, m);
 
     // Upload point clouds and compute cost matrix on GPU
     float* d_X = nullptr;
     float* d_Y = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_X, n * dim * sizeof(float)));
-    CUDA_CHECK(cudaMalloc(&d_Y, m * dim * sizeof(float)));
-    CUDA_CHECK(cudaMemcpy(d_X, X.data(), n * dim * sizeof(float), cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_Y, Y.data(), m * dim * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMalloc(&d_X, x_count * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_Y, y_count * sizeof(float)));
+    CUDA_CHECK(cudaMemcpy(d_X, X.data(), x_count * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_Y, Y.data(), y_count * sizeof(float), cudaMemcpyHostToDevice));
 
     // Compute cost matrix on GPU
     computeSquaredEuclideanCost(d_X, d_Y, pImpl_->d_C, n, m, dim);
@@ -292,9 +351,15 @@ SinkhornResult SinkhornSolver::solveFromPoints(
 }
 
 void SinkhornSolver::getTransportPlan(std::vector<float>& pi, int n, int m) {
-    pi.resize(n * m);
+    if (pImpl_->n_ == 0)
+        throw std::logic_error("getTransportPlan: call solve() first");
+    if (n != pImpl_->n_ || m != pImpl_->m_)
+        throw std::invalid_argument("getTransportPlan: n/m do not match the solved problem");
+
+    const size_t nm = static_cast<size_t>(n) * m;
+    pi.resize(nm);
     float* d_pi = nullptr;
-    CUDA_CHECK(cudaMalloc(&d_pi, n * m * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_pi, nm * sizeof(float)));
 
     launchComputeTransportPlan(
         pImpl_->d_C, pImpl_->d_alpha, pImpl_->d_beta,
@@ -302,7 +367,7 @@ void SinkhornSolver::getTransportPlan(std::vector<float>& pi, int n, int m) {
         pImpl_->config.epsilon);
     CUDA_CHECK(cudaDeviceSynchronize());
 
-    CUDA_CHECK(cudaMemcpy(pi.data(), d_pi, n * m * sizeof(float),
+    CUDA_CHECK(cudaMemcpy(pi.data(), d_pi, nm * sizeof(float),
                            cudaMemcpyDeviceToHost));
     cudaFree(d_pi);
 }
@@ -310,6 +375,8 @@ void SinkhornSolver::getTransportPlan(std::vector<float>& pi, int n, int m) {
 void SinkhornSolver::getDualPotentials(std::vector<float>& alpha, std::vector<float>& beta) {
     int n = pImpl_->n_;
     int m = pImpl_->m_;
+    if (n == 0)
+        throw std::logic_error("getDualPotentials: call solve() first");
     alpha.resize(n);
     beta.resize(m);
 

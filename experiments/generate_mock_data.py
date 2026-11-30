@@ -2,10 +2,13 @@
 """
 Generate mock experimental data for testing plotting scripts.
 Run this on a machine without GPU to verify all plotting scripts work correctly.
-The mock data mimics realistic scaling behavior and performance characteristics.
+
+The numbers are SYNTHETIC (closed-form curves plus noise), not measurements.
+They are written to experiments/data/mock/ so they can never be mistaken for,
+or overwrite, real results in experiments/data/. Never use them in the paper.
 
 Usage:
-    python generate_mock_data.py [--output-dir experiments/data]
+    python generate_mock_data.py [--output-dir experiments/data/mock]
 """
 
 import argparse
@@ -215,7 +218,7 @@ def generate_convergence_data(output_dir):
 
 def main():
     parser = argparse.ArgumentParser(description="Generate mock data for plotting")
-    parser.add_argument("--output-dir", default="experiments/data",
+    parser.add_argument("--output-dir", default="experiments/data/mock",
                         help="Output directory for CSV files")
     args = parser.parse_args()
 

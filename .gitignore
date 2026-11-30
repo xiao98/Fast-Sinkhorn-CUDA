@@ -34,5 +34,5 @@ paper/*.synctex.gz
 paper/*.toc
 paper/sections/*.aux
 
-# Generated mock data (real data is tracked)
-experiments/data/mock_*
+# Synthetic data from generate_mock_data.py (only real measurements are tracked)
+experiments/data/mock/

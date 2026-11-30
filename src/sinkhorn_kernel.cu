@@ -8,14 +8,12 @@
  *   1. Log-domain computation — prevents numerical overflow/underflow
  *      by operating on log-potentials instead of raw scaling factors.
  *
- *   2. Shared memory tiling — loads tiles of the cost matrix into shared
- *      memory to reduce global memory bandwidth pressure.
+ *   2. Warp-level reductions — uses __shfl_down_sync for fast in-warp
+ *      LogSumExp reductions; shared memory is only used to combine the
+ *      per-warp results (one slot per warp).
  *
- *   3. Warp-level reductions — uses __shfl_down_sync for fast in-warp
- *      LogSumExp reductions without shared memory barriers.
- *
- *   4. Fused kernel — each iteration fuses the softmin computation
- *      with the dual potential update to minimize kernel launch overhead.
+ *   3. One block per row/column — each block computes the full LogSumExp
+ *      and writes the updated potential, with no host round-trip.
  *
  * Mathematical background:
  *   The Sinkhorn algorithm solves: min_{π ∈ Π(μ,ν)} <C, π> + ε·KL(π | μ⊗ν)
@@ -28,25 +26,12 @@
  */
 
 #include "sinkhorn/config.h"
+#include "cuda_check.h"
 #include <cuda_runtime.h>
 #include <cfloat>
 #include <cstdio>
 
 namespace fastsinkhorn {
-
-// ============================================================================
-// CUDA Error Checking
-// ============================================================================
-
-#define CUDA_CHECK(call)                                                     \
-    do {                                                                     \
-        cudaError_t err = call;                                              \
-        if (err != cudaSuccess) {                                            \
-            fprintf(stderr, "CUDA error at %s:%d: %s\n", __FILE__, __LINE__, \
-                    cudaGetErrorString(err));                                 \
-            exit(EXIT_FAILURE);                                              \
-        }                                                                    \
-    } while (0)
 
 // ============================================================================
 // Device Helper: Warp-level Reduction
@@ -163,7 +148,7 @@ __global__ void updateAlphaKernel(
     if (i >= n) return;
 
     const float inv_eps = 1.0f / eps;
-    const float* Ci = C + i * m;  // Pointer to row i of cost matrix
+    const float* Ci = C + static_cast<size_t>(i) * m;  // Pointer to row i of cost matrix
 
     // ---- Pass 1: Find max for numerical stability ----
     float thread_max = -FLT_MAX;
@@ -216,7 +201,7 @@ __global__ void updateBetaKernel(
     // ---- Pass 1: Find max ----
     float thread_max = -FLT_MAX;
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        float val = (alpha[i] - C[i * m + j]) * inv_eps + log_mu[i];
+        float val = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
         thread_max = fmaxf(thread_max, val);
     }
     float col_max = blockReduceMax(thread_max);
@@ -229,7 +214,7 @@ __global__ void updateBetaKernel(
     // ---- Pass 2: Stable sum ----
     float thread_sum = 0.0f;
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        float val = (alpha[i] - C[i * m + j]) * inv_eps + log_mu[i];
+        float val = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
         thread_sum += expf(val - col_max);
     }
     float col_sum = blockReduceSum(thread_sum);
@@ -266,7 +251,7 @@ __global__ void computeMarginalErrorKernel(
     if (i >= n) return;
 
     const float inv_eps = 1.0f / eps;
-    const float* Ci = C + i * m;
+    const float* Ci = C + static_cast<size_t>(i) * m;
 
     // LogSumExp over j
     float thread_max = -FLT_MAX;
@@ -321,7 +306,7 @@ __global__ void computeTransportCostKernel(
     if (i >= n) return;
 
     const float inv_eps = 1.0f / eps;
-    const float* Ci = C + i * m;
+    const float* Ci = C + static_cast<size_t>(i) * m;
 
     float thread_cost = 0.0f;
     for (int j = threadIdx.x; j < m; j += blockDim.x) {
@@ -357,9 +342,9 @@ __global__ void computeTransportPlanKernel(
 
     if (i >= n || j >= m) return;
 
-    float log_pi = (alpha[i] + beta[j] - C[i * m + j]) / eps
+    float log_pi = (alpha[i] + beta[j] - C[static_cast<size_t>(i) * m + j]) / eps
                   + log_mu[i] + log_nu[j];
-    pi[i * m + j] = expf(log_pi);
+    pi[static_cast<size_t>(i) * m + j] = expf(log_pi);
 }
 
 // ============================================================================

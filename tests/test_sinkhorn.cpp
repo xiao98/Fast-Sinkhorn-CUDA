@@ -3,11 +3,15 @@
  * @brief Unit tests for the Sinkhorn solver.
  *
  * Validates correctness via several test cases:
- *   1. Identical distributions → zero transport cost
+ *   1. Identical distributions → transport cost of order ε (entropic blur)
  *   2. Known analytic solution for Dirac distributions
  *   3. Symmetry: W(μ,ν) = W(ν,μ)
  *   4. Marginal constraints satisfaction
  *   5. Transport plan non-negativity
+ *   6. Agreement with a double-precision CPU reference (rectangular n != m)
+ *   7. solveFromPoints agrees with solve on the same cost
+ *   8. Invalid arguments are rejected
+ *   9. Unreachable thresholds stop at the float32 precision floor
  */
 
 #include "sinkhorn/sinkhorn_solver.h"
@@ -16,7 +20,8 @@
 #include <cmath>
 #include <vector>
 #include <numeric>
-#include <cassert>
+#include <algorithm>
+#include <stdexcept>
 
 using namespace fastsinkhorn;
 
@@ -90,9 +95,12 @@ void testIdenticalDistributions() {
     auto result = solver.solve(mu, mu, C, N, N);
 
     TEST_ASSERT(result.converged, "Solver converged");
-    TEST_ASSERT(result.transport_cost < 1e-3f,
-                "Transport cost ≈ 0 for identical distributions");
-    printf("    Cost = %.8f (should be ≈ 0)\n", result.transport_cost);
+    // The entropic plan is blurred at scale sqrt(ε), so <C,π> is not 0 but
+    // about ε/2 for a squared-Euclidean cost in 1D.
+    const float eps = makeConfig().epsilon;
+    TEST_ASSERT(result.transport_cost > 0.0f && result.transport_cost < eps,
+                "Transport cost is O(ε) for identical distributions");
+    printf("    Cost = %.8f (expected ≈ ε/2 = %.4f)\n", result.transport_cost, 0.5f * eps);
 }
 
 void testSymmetry() {
@@ -188,6 +196,7 @@ void testScalingWithEpsilon() {
 
     float prev_cost = 1e10f;
     bool monotone = true;
+    bool all_converged = true;
 
     printf("    ε        Cost       Iterations\n");
     for (float eps : {1.0f, 0.1f, 0.01f, 0.005f}) {
@@ -195,12 +204,168 @@ void testScalingWithEpsilon() {
         auto result = solver.solve(mu, nu, C, N, N);
         printf("    %.3f    %.6f    %d\n", eps, result.transport_cost, result.iterations);
 
-        // As ε decreases, cost should approach the true OT cost
-        // (cost should generally decrease toward the true value)
+        // <C, π_ε> is non-decreasing in ε: less blur means a cheaper plan.
+        if (result.transport_cost > prev_cost * (1.0f + 1e-4f)) monotone = false;
+        if (!result.converged) all_converged = false;
         prev_cost = result.transport_cost;
     }
-    // Note: with entropic regularization, smaller ε gives closer-to-true OT
-    TEST_ASSERT(true, "ε sweep completed successfully");
+    TEST_ASSERT(all_converged, "Converged for every ε in the sweep");
+    TEST_ASSERT(monotone, "Transport cost decreases as ε decreases");
+}
+
+// Double-precision log-domain Sinkhorn on the CPU, used as ground truth.
+struct Reference {
+    double transport_cost;
+    double sinkhorn_distance;  // <C,π> + ε·KL(π | μ⊗ν)
+};
+
+Reference referenceSinkhorn(const std::vector<float>& mu, const std::vector<float>& nu,
+                            const std::vector<float>& C, int n, int m, double eps) {
+    std::vector<double> a(n, 0.0), b(m, 0.0);
+    auto lse = [](const std::vector<double>& x) {
+        double mx = *std::max_element(x.begin(), x.end());
+        double s = 0.0;
+        for (double v : x) s += std::exp(v - mx);
+        return mx + std::log(s);
+    };
+    std::vector<double> row(m), col(n);
+    for (int it = 0; it < 20000; ++it) {
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < m; ++j)
+                row[j] = (b[j] - C[i * m + j]) / eps + std::log((double)nu[j]);
+            a[i] = -eps * lse(row);
+        }
+        for (int j = 0; j < m; ++j) {
+            for (int i = 0; i < n; ++i)
+                col[i] = (a[i] - C[i * m + j]) / eps + std::log((double)mu[i]);
+            b[j] = -eps * lse(col);
+        }
+    }
+    Reference ref{0.0, 0.0};
+    double kl = 0.0;
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < m; ++j) {
+            double log_ratio = (a[i] + b[j] - C[i * m + j]) / eps;  // log(π / μ⊗ν)
+            double pi = std::exp(log_ratio) * mu[i] * nu[j];
+            ref.transport_cost += C[i * m + j] * pi;
+            kl += pi * log_ratio;
+        }
+    ref.sinkhorn_distance = ref.transport_cost + eps * kl;
+    return ref;
+}
+
+void testAgainstReference() {
+    printf("\n--- Test 6: Double-precision CPU reference (n != m) ---\n");
+    const int n = 48, m = 80;
+    const float eps = 0.05f;
+
+    auto mu = makeGaussian(n, 0.35f, 0.15f);
+    auto nu = makeGaussian(m, 0.60f, 0.20f);
+    std::vector<float> C(n * m);
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < m; ++j) {
+            float xi = static_cast<float>(i) / (n - 1);
+            float yj = static_cast<float>(j) / (m - 1);
+            C[i * m + j] = fabsf(xi - yj) + 0.3f * xi * yj;  // asymmetric cost
+        }
+
+    SinkhornConfig config = makeConfig(eps);
+    config.convergence_threshold = 1e-5f;
+    SinkhornSolver solver(config);
+    auto result = solver.solve(mu, nu, C, n, m);
+    auto ref = referenceSinkhorn(mu, nu, C, n, m, eps);
+
+    double cost_err = std::fabs(result.transport_cost - ref.transport_cost) / ref.transport_cost;
+    double dist_err = std::fabs(result.sinkhorn_distance - ref.sinkhorn_distance)
+                    / ref.sinkhorn_distance;
+    printf("    cost: gpu=%.7f ref=%.7f (rel %.1e)\n",
+           result.transport_cost, ref.transport_cost, cost_err);
+    printf("    dist: gpu=%.7f ref=%.7f (rel %.1e)\n",
+           result.sinkhorn_distance, ref.sinkhorn_distance, dist_err);
+
+    TEST_ASSERT(result.converged, "Solver converged (rectangular problem)");
+    TEST_ASSERT(cost_err < 1e-3, "Transport cost matches reference");
+    TEST_ASSERT(dist_err < 1e-3, "Sinkhorn distance matches reference");
+
+    std::vector<float> pi;
+    solver.getTransportPlan(pi, n, m);
+    float col_error = 0.0f;
+    for (int j = 0; j < m; ++j) {
+        float col_sum = 0.0f;
+        for (int i = 0; i < n; ++i) col_sum += pi[i * m + j];
+        col_error += fabsf(col_sum - nu[j]);
+    }
+    TEST_ASSERT(col_error < 1e-4f, "Column marginals ≈ ν (rectangular problem)");
+}
+
+void testSolveFromPoints() {
+    printf("\n--- Test 7: solveFromPoints vs solve ---\n");
+    const int n = 40, m = 56, dim = 3;
+
+    std::vector<float> X(n * dim), Y(m * dim);
+    for (int i = 0; i < n * dim; ++i) X[i] = 0.5f + 0.5f * sinf(0.7f * i);
+    for (int j = 0; j < m * dim; ++j) Y[j] = 0.5f + 0.5f * cosf(1.3f * j);
+    std::vector<float> C(n * m);
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < m; ++j) {
+            float d = 0.0f;
+            for (int k = 0; k < dim; ++k) {
+                float diff = X[i * dim + k] - Y[j * dim + k];
+                d += diff * diff;
+            }
+            C[i * m + j] = d;
+        }
+    auto mu = makeUniform(n);
+    auto nu = makeUniform(m);
+
+    SinkhornSolver s1(makeConfig(0.1f)), s2(makeConfig(0.1f));
+    auto r1 = s1.solve(mu, nu, C, n, m);
+    auto r2 = s2.solveFromPoints(mu, nu, X, Y, n, m, dim);
+    float rel = fabsf(r1.transport_cost - r2.transport_cost) / r1.transport_cost;
+    printf("    solve=%.6f fromPoints=%.6f (rel %.1e)\n",
+           r1.transport_cost, r2.transport_cost, rel);
+    TEST_ASSERT(rel < 1e-4f, "solveFromPoints matches solve");
+}
+
+void testPrecisionFloor() {
+    printf("\n--- Test 9: Unreachable threshold stops at the float32 floor ---\n");
+    const int N = 256;
+    auto mu = makeGaussian(N, 0.3f, 0.08f);
+    auto nu = makeGaussian(N, 0.7f, 0.08f);
+    auto C = makeGridCost(N);
+
+    SinkhornConfig config = makeConfig(0.01f);
+    config.convergence_threshold = 1e-12f;  // far below float32 resolution
+    config.max_iterations = 5000;
+    SinkhornSolver solver(config);
+    auto result = solver.solve(mu, nu, C, N, N);
+    printf("    iterations=%d error=%.2e\n", result.iterations, result.marginal_error);
+
+    TEST_ASSERT(!result.converged && result.stalled,
+                "Flagged as stalled, not converged");
+    TEST_ASSERT(result.iterations < 500, "Stopped early instead of running max_iterations");
+    TEST_ASSERT(result.marginal_error < 1e-5f, "Error at the floor is still small");
+}
+
+void testInvalidArguments() {
+    printf("\n--- Test 8: Invalid arguments ---\n");
+    auto mu = makeUniform(4);
+    std::vector<float> C(16, 1.0f);
+
+    bool threw = false;
+    try { SinkhornSolver s; s.solve(mu, mu, C, 4, 5); }
+    catch (const std::invalid_argument&) { threw = true; }
+    TEST_ASSERT(threw, "Size mismatch throws std::invalid_argument");
+
+    threw = false;
+    try { SinkhornConfig c; c.epsilon = 0.0f; SinkhornSolver s(c); }
+    catch (const std::invalid_argument&) { threw = true; }
+    TEST_ASSERT(threw, "epsilon = 0 throws std::invalid_argument");
+
+    threw = false;
+    try { SinkhornSolver s; std::vector<float> pi; s.getTransportPlan(pi, 4, 4); }
+    catch (const std::logic_error&) { threw = true; }
+    TEST_ASSERT(threw, "getTransportPlan before solve throws");
 }
 
 // ============================================================================
@@ -217,6 +382,10 @@ int main() {
     testMarginalConstraints();
     testNonNegativity();
     testScalingWithEpsilon();
+    testAgainstReference();
+    testSolveFromPoints();
+    testInvalidArguments();
+    testPrecisionFloor();
 
     printf("\n╔══════════════════════════════════════════════════════════════╗\n");
     printf("║  Results: %d passed, %d failed                              ║\n",

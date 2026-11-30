@@ -33,7 +33,7 @@ constexpr float kMaxExpArg = 80.0f;
 /// Number of threads per block for 1D kernels
 constexpr int kBlockSize = 256;
 
-/// Tile size for shared memory tiling in Sinkhorn kernel
+/// Block edge for 2D element-wise kernels (cost matrix, transport plan)
 constexpr int kTileSize = 32;
 
 /// Warp size (NVIDIA GPUs)
@@ -61,15 +61,16 @@ struct SinkhornConfig {
     int max_iterations = 1000;
 
     /// Convergence threshold on marginal constraint violation.
-    /// Stops when ||π·1 - μ||₁ < threshold
+    /// Stops when ||π·1 - μ||₁ < threshold.
+    /// The solver works in float32, so the attainable error has a floor that
+    /// grows with problem size and 1/ε (measured on a T4: ~3e-7 for n=256,
+    /// ε=0.1; ~2e-6 for n=4096; ~4e-6 for ε=0.001). If the threshold is below
+    /// that floor the solver stops once the error stagnates and sets
+    /// SinkhornResult::stalled instead of converged.
     float convergence_threshold = 1e-6f;
 
     /// Check convergence every N iterations (avoid frequent GPU→CPU transfers)
     int convergence_check_interval = 10;
-
-    /// Whether to use log-domain stabilization (strongly recommended).
-    /// Standard domain may cause numerical overflow for small ε.
-    bool use_log_domain = true;
 
     /// Enable detailed GPU memory profiling
     bool enable_profiling = false;
@@ -89,19 +90,26 @@ struct SinkhornResult {
     /// <C, π*> + ε·KL(π* | μ⊗ν)
     float sinkhorn_distance = 0.0f;
 
-    /// Number of iterations until convergence
+    /// Number of iterations performed
     int iterations = 0;
 
-    /// Final marginal constraint violation
+    /// Row-marginal violation ||π·1 - μ||₁ at the last convergence check
     float marginal_error = 0.0f;
 
-    /// Whether the solver converged within max_iterations
+    /// Whether the marginal error dropped below convergence_threshold
     bool converged = false;
+
+    /// True if the solver stopped early because the marginal error (already
+    /// below 1e-3) stopped improving while still above convergence_threshold.
+    /// This is the float32 precision floor: the potentials are as accurate as
+    /// single precision allows for this problem.
+    bool stalled = false;
 
     /// Total GPU computation time in milliseconds
     float elapsed_ms = 0.0f;
 
-    /// Peak GPU memory usage in bytes
+    /// Peak device memory in use (bytes, whole GPU as seen by cudaMemGetInfo).
+    /// Only filled when enable_profiling is set.
     size_t peak_memory_bytes = 0;
 };
 
