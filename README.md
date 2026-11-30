@@ -6,12 +6,12 @@ A lightweight, highly optimized C++/CUDA library for computing **regularized opt
 
 ## ✨ Features
 
-- **High Performance** — Custom CUDA kernels with warp-level reductions (`__shfl_down_sync`), shared memory tiling, and fused kernel operations
+- **High Performance** — Custom CUDA kernels with warp-level reductions (`__shfl_down_sync`), one block per row/column
 - **Numerically Stable** — Log-domain Sinkhorn algorithm prevents overflow/underflow for small regularization ε
 - **Complete Math** — Full derivation from the Kantorovich problem through entropic regularization to GPU-optimized algorithm ([docs/math_derivation.md](docs/math_derivation.md))
 - **GPU Memory Profiling** — Built-in `cudaMemGetInfo` memory tracking and `cudaEvent` timing with formatted reports
 - **Clean C++17 API** — Simple `SinkhornSolver` interface with PIMPL pattern to isolate CUDA types
-- **Validated** — Comprehensive test suite + cross-validation against Python OT (POT) library
+- **Validated** — Test suite checked against a double-precision CPU reference (`ctest`) + cross-validation script against Python OT (POT)
 
 ## 📐 The Problem
 

@@ -109,10 +109,16 @@ def main():
                                   (df_cost["epsilon"] == ep) &
                                   (df_cost["method"] == method)]
                     if len(row) > 0:
-                        status_grid[mi, ei, method_idx] = int(row["converged"].iloc[0])
+                        # 0 = numerical breakdown, 1 = converged, 0.5 = ran but not converged
+                        if int(row["has_nan"].iloc[0]):
+                            status_grid[mi, ei, method_idx] = 0.0
+                        elif int(row["converged"].iloc[0]):
+                            status_grid[mi, ei, method_idx] = 1.0
+                        else:
+                            status_grid[mi, ei, method_idx] = 0.5
 
         # Show standard domain status as heatmap
-        cmap = ListedColormap(["#E63946", "#2A9D8F"])  # red=fail, green=converge
+        cmap = ListedColormap(["#E63946", "#E9C46A", "#2A9D8F"])  # fail / not converged / converged
         im = ax.imshow(status_grid[:, :, 1], cmap=cmap, aspect="auto",
                        vmin=0, vmax=1)
         ax.set_xticks(range(len(epsilons)))
@@ -127,7 +133,7 @@ def main():
         for mi in range(len(max_costs)):
             for ei in range(len(epsilons)):
                 val = status_grid[mi, ei, 1]
-                text = "OK" if val == 1 else "NaN"
+                text = {1.0: "OK", 0.5: "slow", 0.0: "fail"}[float(val)]
                 color = "white" if val == 0 else "white"
                 ax.text(ei, mi, text, ha="center", va="center",
                        fontsize=6, color=color, fontweight="bold")

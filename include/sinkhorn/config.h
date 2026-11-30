@@ -33,7 +33,7 @@ constexpr float kMaxExpArg = 80.0f;
 /// Number of threads per block for 1D kernels
 constexpr int kBlockSize = 256;
 
-/// Tile size for shared memory tiling in Sinkhorn kernel
+/// Block edge for 2D element-wise kernels (cost matrix, transport plan)
 constexpr int kTileSize = 32;
 
 /// Warp size (NVIDIA GPUs)
@@ -67,10 +67,6 @@ struct SinkhornConfig {
     /// Check convergence every N iterations (avoid frequent GPU→CPU transfers)
     int convergence_check_interval = 10;
 
-    /// Whether to use log-domain stabilization (strongly recommended).
-    /// Standard domain may cause numerical overflow for small ε.
-    bool use_log_domain = true;
-
     /// Enable detailed GPU memory profiling
     bool enable_profiling = false;
 
@@ -89,10 +85,10 @@ struct SinkhornResult {
     /// <C, π*> + ε·KL(π* | μ⊗ν)
     float sinkhorn_distance = 0.0f;
 
-    /// Number of iterations until convergence
+    /// Number of iterations performed
     int iterations = 0;
 
-    /// Final marginal constraint violation
+    /// Row-marginal violation ||π·1 - μ||₁ at the last convergence check
     float marginal_error = 0.0f;
 
     /// Whether the solver converged within max_iterations
@@ -101,7 +97,8 @@ struct SinkhornResult {
     /// Total GPU computation time in milliseconds
     float elapsed_ms = 0.0f;
 
-    /// Peak GPU memory usage in bytes
+    /// Peak device memory in use (bytes, whole GPU as seen by cudaMemGetInfo).
+    /// Only filled when enable_profiling is set.
     size_t peak_memory_bytes = 0;
 };
 

@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
 project(FastSinkhornCUDA LANGUAGES CXX CUDA)
 
+# Provides CUDA::cudart and the CUDA include path for the host-side .cpp files
+find_package(CUDAToolkit REQUIRED)
+
 # ============================================================================
 # Build Configuration
 # ============================================================================
@@ -64,6 +67,9 @@ target_link_libraries(benchmark PRIVATE fast_sinkhorn)
 # ============================================================================
 add_executable(test_sinkhorn tests/test_sinkhorn.cpp)
 target_link_libraries(test_sinkhorn PRIVATE fast_sinkhorn)
+
+enable_testing()
+add_test(NAME test_sinkhorn COMMAND test_sinkhorn)
 
 # ============================================================================
 # Experiments (for paper)

@@ -37,11 +37,12 @@ NEURIPS_RC = {
 ABLATION_DISPLAY = {
     "full_system": "Full system (ours)",
     "shared_mem_only": "Shared-mem only\n(no warp shuffle)",
-    "standard_domain": "Standard domain\n(no log-LSE)",
     "block_size_64": "Block size = 64",
+    "block_size_128": "Block size = 128",
     "block_size_256": "Block size = 256",
     "block_size_512": "Block size = 512",
     "check_interval_1": "Check every iter",
+    "check_interval_5": "Check every 5",
     "check_interval_10": "Check every 10",
     "check_interval_50": "Check every 50",
 }
@@ -60,14 +61,14 @@ def main():
 
     filepath = os.path.join(args.data_dir, "ablation_results.csv")
     if not os.path.exists(filepath):
-        print(f"Error: {filepath} not found. Run generate_mock_data.py first.")
+        print(f"Error: {filepath} not found. Run merge_ablation.py first.")
         return
 
     df = pd.read_csv(filepath)
 
     # --- Bar chart: key ablations ---
-    key_configs = ["full_system", "shared_mem_only", "standard_domain",
-                   "block_size_64", "check_interval_1"]
+    key_configs = ["full_system", "shared_mem_only",
+                   "block_size_64", "block_size_512", "check_interval_1"]
     df_key = df[df["config"].isin(key_configs)].copy()
     df_key = df_key.set_index("config").loc[key_configs].reset_index()
 
@@ -102,8 +103,9 @@ def main():
     print(f"Saved: {output_path}")
 
     # --- LaTeX table ---
-    table_configs = ["full_system", "shared_mem_only", "standard_domain",
-                     "block_size_64", "block_size_512", "check_interval_1"]
+    table_configs = ["full_system", "shared_mem_only",
+                     "block_size_64", "block_size_128", "block_size_512",
+                     "check_interval_1", "check_interval_5", "check_interval_50"]
     lines = []
     lines.append(r"\begin{tabular}{l r r}")
     lines.append(r"\toprule")

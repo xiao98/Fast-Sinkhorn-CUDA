@@ -10,7 +10,10 @@
  *   min_{π ∈ Π(μ,ν)} <C, π> + ε·KL(π | μ⊗ν)
  *
  * The solver uses the log-domain Sinkhorn algorithm for numerical stability,
- * with shared-memory tiling and warp-level reductions for performance.
+ * with warp-level reductions for performance.
+ *
+ * Invalid arguments throw std::invalid_argument; CUDA failures (e.g. out of
+ * memory) throw std::runtime_error.
  */
 
 #include "config.h"
@@ -106,8 +109,8 @@ public:
      * which can be memory-intensive for large n, m.
      *
      * @param[out] pi  Output transport plan, resized to n×m
-     * @param n        Source size
-     * @param m        Target size
+     * @param n        Source size (must match the solved problem)
+     * @param m        Target size (must match the solved problem)
      */
     void getTransportPlan(std::vector<float>& pi, int n, int m);
 

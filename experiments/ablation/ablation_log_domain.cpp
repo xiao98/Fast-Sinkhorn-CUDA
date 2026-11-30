@@ -13,6 +13,8 @@
 #include <cuda_runtime.h>
 #include <cstdio>
 #include <cmath>
+#include <chrono>
+#include <string>
 #include <vector>
 #include <numeric>
 #include <algorithm>

@@ -16,6 +16,7 @@
 
 #include "sinkhorn/sinkhorn_solver.h"
 #include "sinkhorn/config.h"
+#include <cuda_runtime.h>
 #include <cstdio>
 #include <cmath>
 #include <vector>
