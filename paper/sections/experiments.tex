@@ -5,7 +5,7 @@
 \section{Experiments}
 \label{sec:experiments}
 
-We evaluate \textsc{FastSinkhorn} across six experimental dimensions: baseline comparison, scaling behavior, ablation study, numerical stability, convergence analysis, and real-world applications. Our CUDA solver is benchmarked on an NVIDIA RTX 3090 (24\,GB memory, 82 streaming multiprocessors, compute capability 8.6). Python baselines (POT, GeomLoss, PyTorch Sinkhorn) are benchmarked on an NVIDIA Tesla T4 (16\,GB).
+We evaluate \textsc{FastSinkhorn} across six experimental dimensions: baseline comparison, scaling behavior, ablation study, numerical stability, convergence analysis, and real-world applications. All GPU measurements, for our solver and for the GPU baselines, are taken on an NVIDIA Tesla T4 (16\,GB memory, 40 streaming multiprocessors, compute capability 7.5); POT runs on the CPU of the same machine. Our solver works in single precision.
 
 \subsection{Baseline Comparisons}
 \label{sec:exp_baselines}
@@ -17,11 +17,11 @@ We compare against three widely-used implementations:
     \item \textbf{PyTorch Sinkhorn}: Log-domain Sinkhorn implemented in pure PyTorch (GPU).
 \end{itemize}
 
-All methods solve the same problem: OT between two random distributions on a uniform 1D grid with squared Euclidean cost and $\varepsilon = 0.01$. We measure wall-clock time (excluding data transfer) averaged over 10 runs after 3 warmup runs.
+All methods solve the same problem: OT between two random distributions on a uniform 1D grid with squared Euclidean cost and $\varepsilon = 0.01$. We measure wall-clock time (excluding data transfer) averaged over 10 runs after 3 warmup runs. Each implementation uses its own stopping rule, so iteration counts differ: our solver stops when the $\ell_1$ row-marginal error falls below $10^{-5}$, checked every 20 iterations (20 iterations at $\varepsilon = 0.01$); the PyTorch baseline checks every 10 iterations and stops after 30.
 
 \begin{table}[t]
 \centering
-\caption{Wall-clock time (ms) for varying problem sizes with $\varepsilon = 0.01$. Our solver (RTX 3090) vs.\ baselines (POT on CPU; GeomLoss and PyTorch on Tesla T4).}
+\caption{Wall-clock time (ms) for varying problem sizes with $\varepsilon = 0.01$. All GPU methods run on the same Tesla T4; POT runs on the CPU.}
 \label{tab:baselines}
 \vspace{0.5em}
 \small
@@ -32,15 +32,15 @@ All methods solve the same problem: OT between two random distributions on a uni
 POT (CPU) & 3.2 & 13.1 & 55.1 & 256.0 & 1097.2 & 4462.1 \\
 GeomLoss (T4) & 37.1 & 24.1 & 23.5 & 80.0 & 304.8 & 1193.5 \\
 PyTorch Sinkhorn (T4) & 10.5 & 10.3 & 36.6 & 135.9 & 533.5 & 2174.5 \\
-\textbf{Ours (RTX 3090)} & \textbf{0.3} & \textbf{1.3} & \textbf{5.1} & \textbf{20.7} & \textbf{89.1} & \textbf{371.6} \\
+\textbf{Ours (T4)} & \textbf{0.3} & \textbf{0.7} & \textbf{2.3} & \textbf{9.8} & \textbf{40.0} & \textbf{205.8} \\
 \midrule
-\textbf{Speedup vs.\ POT} & 10.0$\times$ & 10.4$\times$ & 10.8$\times$ & 12.4$\times$ & 12.3$\times$ & 12.0$\times$ \\
-\textbf{Speedup vs.\ PyTorch} & 32.4$\times$ & 8.2$\times$ & 7.2$\times$ & 6.6$\times$ & 6.0$\times$ & 5.9$\times$ \\
+\textbf{Speedup vs.\ POT} & 9.9$\times$ & 18.2$\times$ & 24.3$\times$ & 26.2$\times$ & 27.4$\times$ & 21.7$\times$ \\
+\textbf{Speedup vs.\ PyTorch} & 32.1$\times$ & 14.3$\times$ & 16.2$\times$ & 13.9$\times$ & 13.3$\times$ & 10.6$\times$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Our native CUDA implementation consistently outperforms all baselines. Compared to POT (CPU), we achieve $10$--$12\times$ speedup, with the gap widening at larger problem sizes. Compared to PyTorch Sinkhorn on a Tesla T4, we achieve $5.9$--$32\times$ speedup, demonstrating the benefit of eliminating framework overhead. Note that our solver runs on an RTX 3090 while GPU baselines run on a T4; even accounting for this hardware difference (the RTX 3090 has approximately $2.5\times$ higher FP32 throughput), our approach retains a significant advantage.
+Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Compared to POT (CPU), our solver is $10$--$27\times$ faster. Compared to the PyTorch log-domain Sinkhorn on the same GPU it is $11$--$32\times$ faster in wall-clock time; because the two solvers stop after different numbers of iterations (20 vs.\ 30), the per-iteration speedup is the fairer figure, and it ranges from $7\times$ ($n = 8192$) to $21\times$ ($n = 256$). GeomLoss is reported for reference only: it computes a debiased Sinkhorn divergence with its own $\varepsilon$-scaling schedule, so it solves a different problem and its timings are not directly comparable.
 
 \begin{figure}[t]
     \centering
@@ -52,52 +52,54 @@ Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Our n
 \subsection{Scaling Behavior}
 \label{sec:exp_scaling}
 
-We evaluate our solver for problem sizes from $n = 64$ to $n = 16{,}384$ with $\varepsilon = 0.01$. Figure~\ref{fig:scaling} shows the results. Computation time scales quadratically with $n$, consistent with the $O(n^2)$ per-iteration cost of dense matrix operations. Peak GPU memory is dominated by the $n \times n$ cost matrix (e.g., 1024\,MB for $n = 16{,}384$). The iteration count remains approximately constant ($\sim$180--200) across problem sizes, confirming that the convergence rate of Sinkhorn's algorithm depends on $\varepsilon$ rather than $n$ (Theorem~\ref{thm:convergence}). Our solver handles $n = 16{,}384$ in 1.54 seconds on a single RTX 3090.
+We evaluate our solver for problem sizes from $n = 64$ to $n = 16{,}384$ with $\varepsilon = 0.01$. Figure~\ref{fig:scaling} shows the results. For $n \geq 1024$ computation time grows roughly quadratically with $n$, consistent with the $O(n^2)$ per-iteration cost of dense matrix operations; below that, kernel launch overhead dominates. Device memory is dominated by the $n \times n$ cost matrix (1024\,MB for $n = 16{,}384$) on top of a fixed ${\sim}110$\,MB CUDA context. The solver stops at the first convergence check (20 iterations) for every size, consistent with a convergence rate that depends on $\varepsilon$ rather than $n$ (Theorem~\ref{thm:convergence}). The largest problem, $n = 16{,}384$, takes 1.08 seconds on a single T4.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=\linewidth]{figures/fig_scaling.pdf}
-    \caption{Scaling analysis of \textsc{FastSinkhorn} ($\varepsilon = 0.01$). (a)~Computation time scales quadratically with $n$. (b)~Peak GPU memory is dominated by the $n^2$ cost matrix. (c)~Iteration count is approximately independent of $n$ for fixed $\varepsilon$.}
+    \caption{Scaling analysis of \textsc{FastSinkhorn} ($\varepsilon = 0.01$). (a)~Computation time scales quadratically with $n$. (b)~Peak GPU memory is dominated by the $n^2$ cost matrix. (c)~Iteration count is independent of $n$ for fixed $\varepsilon$.}
     \label{fig:scaling}
 \end{figure}
 
 \subsection{Ablation Study}
 \label{sec:exp_ablation}
 
-We ablate each optimization to quantify its individual contribution, using $n = m = 2048$ and $\varepsilon = 0.01$ as the reference configuration.
+We vary one design choice at a time, using $n = m = 2048$ and $\varepsilon = 0.01$ as the reference configuration. Each group is measured within a single binary and normalized to its own reference row.
 
 \begin{table}[t]
 \centering
-\caption{Ablation study: time (ms) for $n = m = 2048$, $\varepsilon = 0.01$. Each row removes one optimization from the full system.}
+\caption{Ablation study: time (ms) for $n = m = 2048$, $\varepsilon = 0.01$ on a Tesla T4. Slowdowns are relative to the reference row of each group.}
 \label{tab:ablation}
 \vspace{0.5em}
 \small
-\begin{tabular}{l r r}
+\begin{tabular}{l r r r}
 \toprule
-\textbf{Configuration} & \textbf{Time (ms)} & \textbf{Slowdown} \\
+\textbf{Configuration} & \textbf{Time (ms)} & \textbf{Iterations} & \textbf{Relative} \\
 \midrule
-Full system (ours) & 14.8 & $1.00\times$ \\
+Warp-shuffle reduction (ours) & 11.0 & 20 & $1.00\times$ \\
+Shared-memory-only reduction & 13.3 & 20 & $1.21\times$ \\
 \midrule
-Shared-memory only (no warp shuffle) & 28.5 & $1.93\times$ \\
-Standard-domain (no log-LSE)$^\dagger$ & 16.9 & $1.14\times$ \\
-Block size = 64 (vs.\ 256) & 21.1 & $1.42\times$ \\
-Block size = 128 & 16.7 & $1.13\times$ \\
-Block size = 512 & 16.8 & $1.14\times$ \\
-Convergence check every iteration & 24.8 & $1.68\times$ \\
-Check interval = 5 & 16.8 & $1.14\times$ \\
-Check interval = 10 & 15.2 & $1.03\times$ \\
+Block size = 256 (ours) & 12.7 & 20 & $1.00\times$ \\
+Block size = 64 & 14.1 & 20 & $1.11\times$ \\
+Block size = 128 & 12.4 & 20 & $0.98\times$ \\
+Block size = 512 & 12.9 & 20 & $1.02\times$ \\
+\midrule
+Check interval = 10 & 10.9 & 20 & $1.00\times$ \\
+Check interval = 1 & 11.2 & 17 & $1.03\times$ \\
+Check interval = 5 & 11.1 & 20 & $1.02\times$ \\
+Check interval = 20 & 10.6 & 20 & $0.98\times$ \\
+Check interval = 50 & 29.5 & 50 & $2.72\times$ \\
+Check interval = 100 & 61.3 & 100 & $5.65\times$ \\
 \bottomrule
 \end{tabular}
-\\[0.3em]
-\footnotesize{$^\dagger$ Standard-domain solver fails (NaN) for $\varepsilon < 0.005$; time reported for $\varepsilon = 0.01$ only.}
 \end{table}
 
-Table~\ref{tab:ablation} reveals that warp-level shuffle reductions provide the single largest speedup ($1.93\times$), followed by the convergence check interval optimization ($1.68\times$ when checking every iteration vs.\ every 20 iterations). The optimal block size is 256, with smaller blocks (64) suffering from insufficient parallelism and larger blocks (512) incurring register pressure. The log-domain formulation adds only $14\%$ overhead compared to the standard-domain variant, a modest price for the substantially improved numerical stability (Section~\ref{sec:exp_stability}).
+Table~\ref{tab:ablation} shows that warp-level shuffle reductions give a $1.21\times$ speedup over a shared-memory-only reduction ($1.17$--$1.26\times$ across $n = 512$ to $4096$). Block size has little effect between 128 and 512 threads; 64 threads is $11\%$ slower. The cost of a convergence check is small: checking every iteration costs only $3\%$. Large check intervals are counter-productive on this problem, because the solver converges in about 17 iterations and can only stop at a multiple of the interval, so an interval of 50 or 100 overshoots by a factor of $3$--$6$. A separate per-kernel measurement shows that the $\bbeta$-update, which reads the row-major cost matrix column-wise, is $3.2$--$4.0\times$ slower than the $\balpha$-update; this strided access is the main remaining inefficiency.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=0.85\linewidth]{figures/fig_ablation.pdf}
-    \caption{Ablation study: contribution of each optimization to overall performance. Warp-level reductions and convergence check interval provide the largest gains.}
+    \caption{Ablation study: contribution of each optimization to overall performance. Times are for the full solve at $n = 2048$, $\varepsilon = 0.01$.}
     \label{fig:ablation}
 \end{figure}
 
@@ -110,24 +112,24 @@ A critical advantage of our log-domain formulation is robustness for small $\var
     \item \textbf{Standard-domain}: computes Gibbs kernel $K = \exp(-C/\varepsilon)$ and scaling vectors $u, v$.
 \end{itemize}
 
-Figure~\ref{fig:stability} shows the results. The standard-domain solver produces NaN for $\varepsilon < 0.005$ due to overflow in the Gibbs kernel $\exp(-C_{ij}/\varepsilon)$. In contrast, our log-domain solver remains numerically stable and converges successfully for all tested values down to $\varepsilon = 10^{-4}$. Both methods produce comparable transport costs for $\varepsilon \geq 0.01$, confirming that the log-domain formulation does not sacrifice accuracy.
+Figure~\ref{fig:stability} shows the results. The standard-domain solver (single precision) breaks down for $\varepsilon \leq 10^{-3}$: the Gibbs kernel $\exp(-C_{ij}/\varepsilon)$ underflows to zero and the scaling vectors become non-finite. Our log-domain solver never produces non-finite values. It converges to the $10^{-5}$ tolerance down to $\varepsilon = 5 \times 10^{-4}$; at $\varepsilon = 10^{-4}$ the marginal error stagnates at $4 \times 10^{-5}$, the single-precision floor for that $\varepsilon$, while the transport cost remains accurate. Both methods agree on the transport cost to six digits for $\varepsilon \geq 0.005$. When the cost matrix is rescaled, the standard-domain solver fails as soon as $\max C / \varepsilon \geq 10^3$, whereas the log-domain solver converges up to $\max C / \varepsilon = 10^3$ and stagnates at an error of $3$--$4 \times 10^{-5}$ for $\max C / \varepsilon = 10^4$. For $\max C / \varepsilon \geq 10^5$ neither method is usable: the log-domain solver stays finite but does not converge within 5000 iterations.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=\linewidth]{figures/fig_stability.pdf}
-    \caption{Numerical stability comparison ($n = 512$). (a)~Transport cost as a function of $\varepsilon$. The standard-domain solver produces NaN for $\varepsilon < 0.005$, while our log-domain solver remains stable down to $\varepsilon = 10^{-4}$. (b)~Convergence status across $(\varepsilon, \max C)$ configurations: converged (green), diverged (yellow), NaN (red).}
+    \caption{Numerical stability comparison ($n = 512$). (a)~Transport cost as a function of $\varepsilon$. The standard-domain solver breaks down for $\varepsilon \leq 10^{-3}$, while our log-domain solver stays finite down to $\varepsilon = 10^{-4}$. (b)~Status of the standard-domain solver across $(\varepsilon, \max C)$ configurations: converged (green), not converged (yellow), numerical breakdown (red).}
     \label{fig:stability}
 \end{figure}
 
 \subsection{Convergence Analysis}
 \label{sec:exp_convergence}
 
-We record the marginal error at each convergence check to visualize the convergence profile across different problem sizes and regularization parameters.
+We record the marginal error at each convergence check to visualize the convergence profile across different problem sizes and regularization parameters (Figure~\ref{fig:convergence}). The error decreases linearly on a log scale until it reaches a single-precision floor: after about 10 iterations for $\varepsilon = 0.1$, 20--30 for $\varepsilon = 0.01$, and 200 for $\varepsilon = 0.001$. The floor grows with problem size and with $1/\varepsilon$, from $2.5 \times 10^{-7}$ ($n = 256$, $\varepsilon = 0.1$) to $4 \times 10^{-6}$ ($n = 4096$, $\varepsilon = 0.001$). Tolerances below this floor cannot be met in single precision; the solver detects the stagnation and stops instead of running to the iteration limit.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=0.85\linewidth]{figures/fig_convergence.pdf}
-    \caption{Convergence profiles for different $\varepsilon$ values and problem sizes. All configurations converge to machine-precision marginal error within a small number of iterations, with smaller $\varepsilon$ requiring more iterations.}
+    \caption{Convergence profiles for different $\varepsilon$ values and problem sizes. All configurations converge linearly to a single-precision error floor, with smaller $\varepsilon$ requiring more iterations.}
     \label{fig:convergence}
 \end{figure}
 

@@ -76,7 +76,7 @@ make -j$(nproc)
 # Performance benchmark (N = 128 to 8192)
 ./benchmark
 
-# Run correctness tests
+# Run correctness tests (or: ctest)
 ./test_sinkhorn
 ```
 
@@ -89,20 +89,31 @@ python ../scripts/compare_with_pot.py
 
 ## 📊 Performance
 
-Benchmark on NVIDIA RTX GPU with regularization ε = 0.01:
+Measured on an NVIDIA Tesla T4 (Google Colab), ε = 0.01, convergence threshold 1e-5
+(`experiments/data/baseline_ours.csv`, mean of 10 runs):
 
-| N | Cost Matrix | Time (ms) | Iterations | Converged |
-|---|-------------|-----------|------------|-----------|
-| 128 | 64 KB | ~0.5 | ~100 | ✓ |
-| 512 | 1 MB | ~2 | ~150 | ✓ |
-| 2048 | 16 MB | ~15 | ~200 | ✓ |
-| 8192 | 256 MB | ~200 | ~250 | ✓ |
+| N | Cost Matrix | Time (ms) | Iterations | vs. PyTorch log-Sinkhorn (same T4) | vs. POT (CPU) |
+|---|-------------|-----------|------------|------------------------------------|---------------|
+| 256 | 0.25 MB | 0.33 | 20 | 32× | 10× |
+| 1024 | 4 MB | 2.3 | 20 | 16× | 24× |
+| 2048 | 16 MB | 9.8 | 20 | 14× | 26× |
+| 4096 | 64 MB | 40 | 20 | 13× | 27× |
+| 8192 | 256 MB | 206 | 20 | 11× | 22× |
 
-*Actual numbers depend on GPU model. Run `./benchmark` for your hardware.*
+The baselines use their own stopping rules (the PyTorch baseline runs 30 iterations), so
+per iteration the speedup over PyTorch is about 7–11× for N ≥ 512. Run `./benchmark` for your hardware.
+
+**Known limitations**
+
+- Single precision: the attainable marginal error has a floor (≈3e-7 for N=256, ≈2e-6 for
+  N=4096, ≈4e-6 for ε=0.001). If `convergence_threshold` is below it, the solver stops when
+  the error stagnates and sets `SinkhornResult::stalled`.
+- The β update reads the row-major cost matrix column-wise and is 3–4× slower than the
+  α update (`./kernel_timing`).
 
 ## 🧮 GPU Memory Analysis
 
-The built-in profiler reports per-stage GPU memory consumption:
+The built-in profiler reports per-stage GPU memory consumption (illustrative output):
 
 ```
 ╔══════════════════════════════════════════════════════════════╗
@@ -138,7 +149,7 @@ __device__ float warpReduceMax(float val) {
 }
 ```
 
-Advantages: no bank conflicts, no `__syncthreads`, ~2× faster for intra-warp ops.
+Advantages: no bank conflicts and no `__syncthreads` inside a warp. Measured effect on the full solve: 1.2× faster than a shared-memory-only reduction (T4, N=2048).
 
 ### Convergence Strategy
 

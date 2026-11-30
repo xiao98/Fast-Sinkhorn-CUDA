@@ -39,11 +39,11 @@ ABLATION_DISPLAY = {
     "shared_mem_only": "Shared-mem only\n(no warp shuffle)",
     "block_size_64": "Block size = 64",
     "block_size_128": "Block size = 128",
-    "block_size_256": "Block size = 256",
+    "block_size_256": "Block size = 256 (ref.)",
     "block_size_512": "Block size = 512",
     "check_interval_1": "Check every iter",
     "check_interval_5": "Check every 5",
-    "check_interval_10": "Check every 10",
+    "check_interval_10": "Check every 10 (ref.)",
     "check_interval_50": "Check every 50",
 }
 
@@ -72,14 +72,23 @@ def main():
     df_key = df[df["config"].isin(key_configs)].copy()
     df_key = df_key.set_index("config").loc[key_configs].reset_index()
 
-    base_time = float(df[df["config"] == "full_system"]["time_ms_mean"].iloc[0])
+    def time_of(config):
+        return float(df[df["config"] == config]["time_ms_mean"].iloc[0])
+
+    def reference(config):
+        """Reference row of the group `config` belongs to (same binary)."""
+        if config.startswith("block_size_"):
+            return time_of("block_size_256")
+        if config.startswith("check_interval_"):
+            return time_of("check_interval_10")
+        return time_of("full_system")
 
     plt.rcParams.update(NEURIPS_RC)
     fig, ax = plt.subplots(figsize=(5.5, 2.5))
 
     labels = [ABLATION_DISPLAY.get(c, c) for c in key_configs]
     times = df_key["time_ms_mean"].astype(float).values
-    slowdowns = times / base_time
+    slowdowns = times / np.array([reference(c) for c in key_configs])
 
     colors = ["#E63946" if c == "full_system" else "#457B9D" for c in key_configs]
 
@@ -104,8 +113,9 @@ def main():
 
     # --- LaTeX table ---
     table_configs = ["full_system", "shared_mem_only",
-                     "block_size_64", "block_size_128", "block_size_512",
-                     "check_interval_1", "check_interval_5", "check_interval_50"]
+                     "block_size_256", "block_size_64", "block_size_128", "block_size_512",
+                     "check_interval_10", "check_interval_1", "check_interval_5",
+                     "check_interval_50"]
     lines = []
     lines.append(r"\begin{tabular}{l r r}")
     lines.append(r"\toprule")
@@ -116,7 +126,7 @@ def main():
         row = df[df["config"] == config]
         if len(row) > 0:
             t = float(row["time_ms_mean"].iloc[0])
-            slowdown = t / base_time
+            slowdown = t / reference(config)
             display = ABLATION_DISPLAY.get(config, config).replace("\n", " ")
             lines.append(f"{display} & {t:.1f} & {slowdown:.2f}$\\times$ \\\\")
 

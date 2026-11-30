@@ -1,0 +1,5 @@
+config,n,epsilon,time_ms_mean,time_ms_std,iterations,converged,notes
+block_size_64,2048,0.0100,14.091,0.914,20,1,
+block_size_128,2048,0.0100,12.407,0.126,20,1,
+block_size_256,2048,0.0100,12.652,0.139,20,1,
+block_size_512,2048,0.0100,12.913,0.175,20,1,

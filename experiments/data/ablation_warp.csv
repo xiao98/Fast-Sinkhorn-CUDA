@@ -1,0 +1,9 @@
+config,n,epsilon,time_ms_mean,time_ms_std,iterations,converged,notes
+warp_shuffle,512,0.0100,0.724,0.005,20,1,
+shared_mem_only,512,0.0100,0.905,0.004,20,1,
+warp_shuffle,1024,0.0100,2.391,0.082,20,1,
+shared_mem_only,1024,0.0100,3.008,0.076,20,1,
+warp_shuffle,2048,0.0100,10.960,0.259,20,1,
+shared_mem_only,2048,0.0100,13.287,0.110,20,1,
+warp_shuffle,4096,0.0100,44.252,0.215,20,1,
+shared_mem_only,4096,0.0100,51.826,0.362,20,1,
