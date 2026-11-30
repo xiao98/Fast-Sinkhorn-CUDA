@@ -36,14 +36,12 @@ NEURIPS_RC = {
 
 ABLATION_DISPLAY = {
     "full_system": "Full system (ours)",
-    "shared_mem_only": "Shared-mem only\n(no warp shuffle)",
-    "block_size_64": "Block size = 64",
-    "block_size_128": "Block size = 128",
-    "block_size_256": "Block size = 256 (ref.)",
-    "block_size_512": "Block size = 512",
+    "two_pass_rows": "Two-pass LogSumExp\nin row kernels",
+    "first_version": "+ strided column kernel\n(first version)",
     "check_interval_1": "Check every iter",
     "check_interval_5": "Check every 5",
     "check_interval_10": "Check every 10 (ref.)",
+    "check_interval_20": "Check every 20",
     "check_interval_50": "Check every 50",
 }
 
@@ -67,8 +65,8 @@ def main():
     df = pd.read_csv(filepath)
 
     # --- Bar chart: key ablations ---
-    key_configs = ["full_system", "shared_mem_only",
-                   "block_size_64", "block_size_512", "check_interval_1"]
+    key_configs = ["full_system", "two_pass_rows", "first_version",
+                   "check_interval_1", "check_interval_50"]
     df_key = df[df["config"].isin(key_configs)].copy()
     df_key = df_key.set_index("config").loc[key_configs].reset_index()
 
@@ -77,8 +75,6 @@ def main():
 
     def reference(config):
         """Reference row of the group `config` belongs to (same binary)."""
-        if config.startswith("block_size_"):
-            return time_of("block_size_256")
         if config.startswith("check_interval_"):
             return time_of("check_interval_10")
         return time_of("full_system")
@@ -112,10 +108,9 @@ def main():
     print(f"Saved: {output_path}")
 
     # --- LaTeX table ---
-    table_configs = ["full_system", "shared_mem_only",
-                     "block_size_256", "block_size_64", "block_size_128", "block_size_512",
+    table_configs = ["full_system", "two_pass_rows", "first_version",
                      "check_interval_10", "check_interval_1", "check_interval_5",
-                     "check_interval_50"]
+                     "check_interval_20", "check_interval_50"]
     lines = []
     lines.append(r"\begin{tabular}{l r r}")
     lines.append(r"\toprule")

@@ -42,21 +42,21 @@ METHOD_LABELS = {
     "baseline_ours.csv": "Ours (CUDA)",
     "baseline_pot_cpu.csv": "POT (CPU)",
     "baseline_geomloss.csv": "GeomLoss (GPU)",
-    "baseline_pytorch.csv": "PyTorch Sinkhorn (GPU)",
+    "baseline_pytorch.csv": "PyTorch Sinkhorn (GPU, fp32)",
 }
 
 METHOD_COLORS = {
     "Ours (CUDA)": "#E63946",
     "POT (CPU)": "#457B9D",
     "GeomLoss (GPU)": "#2A9D8F",
-    "PyTorch Sinkhorn (GPU)": "#E9C46A",
+    "PyTorch Sinkhorn (GPU, fp32)": "#E9C46A",
 }
 
 METHOD_MARKERS = {
     "Ours (CUDA)": "o",
     "POT (CPU)": "s",
     "GeomLoss (GPU)": "^",
-    "PyTorch Sinkhorn (GPU)": "D",
+    "PyTorch Sinkhorn (GPU, fp32)": "D",
 }
 
 

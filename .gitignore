@@ -36,3 +36,6 @@ paper/sections/*.aux
 
 # Synthetic data from generate_mock_data.py (only real measurements are tracked)
 experiments/data/mock/
+
+# arXiv source bundle (built from paper/)
+paper/arxiv-*.tar.gz

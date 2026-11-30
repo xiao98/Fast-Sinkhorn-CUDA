@@ -24,7 +24,7 @@ We present \textsc{FastSinkhorn}, a lightweight CUDA C++ library for entropic re
 
     \item \textbf{Memory-coalesced kernels.} We show that the column reduction of a row-major cost matrix is the bottleneck of a straightforward CUDA implementation, and replace it with a tiled kernel in which warps read contiguous segments; combined with a single-pass online LogSumExp for both updates, this makes the full solve $2.5$--$4\times$ faster for $n \geq 1024$. Warp shuffle instructions (\texttt{\_\_shfl\_down\_sync}) are used for the remaining in-block reductions.
 
-    \item \textbf{Evaluation.} We benchmark against a PyTorch log-domain solver under an identical stopping rule, POT~\citep{flamary2021pot} and GeomLoss~\citep{feydy2019interpolating}, with ablation studies quantifying each optimization, a numerical stability analysis, and applications in image color transfer and point cloud matching.
+    \item \textbf{Evaluation.} We benchmark against a PyTorch log-domain solver under an identical stopping rule, POT~\citep{flamary2021pot} and GeomLoss~\citep{feydy2019interpolating}, with ablation studies quantifying each optimization, and a numerical stability analysis.
 \end{enumerate}
 
 Our solver is self-contained (no dependencies beyond the CUDA runtime), supports both pre-computed cost matrices and Euclidean point cloud inputs, and is publicly available under the MIT license.
