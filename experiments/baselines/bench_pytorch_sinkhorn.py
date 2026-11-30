@@ -28,9 +28,12 @@ EPSILONS = [0.1, 0.01, 0.001]
 WARMUP_RUNS = 3
 TIMED_RUNS = 10
 
+# Defaults match the CUDA solver's benchmark (bench_ours.cpp) so the two are
+# compared like for like: single precision, same tolerance, same check interval.
 MAX_ITER = 5000
-THRESHOLD = 1e-9
-CONVERGENCE_CHECK_INTERVAL = 10
+THRESHOLD = 1e-5
+CONVERGENCE_CHECK_INTERVAL = 20
+DTYPE = torch.float32
 
 # Distribution parameters
 MU_CENTER = 0.3
@@ -106,7 +109,7 @@ def sinkhorn_log_pytorch(C, mu, nu, epsilon, max_iter=MAX_ITER, threshold=THRESH
 # Helpers
 # ---------------------------------------------------------------------------
 def make_distributions(n, device):
-    """Return (mu, nu, C) on *device* as float64 tensors."""
+    """Return (mu, nu, C) on *device* as DTYPE tensors."""
     x_np = np.linspace(0, 1, n, dtype=np.float64)
 
     # Un-normalised Gaussian densities
@@ -115,11 +118,11 @@ def make_distributions(n, device):
     mu_np /= mu_np.sum()
     nu_np /= nu_np.sum()
 
-    mu = torch.tensor(mu_np, dtype=torch.float64, device=device)
-    nu = torch.tensor(nu_np, dtype=torch.float64, device=device)
+    mu = torch.tensor(mu_np, dtype=DTYPE, device=device)
+    nu = torch.tensor(nu_np, dtype=DTYPE, device=device)
 
     # Cost matrix C[i,j] = (x_i - x_j)^2
-    x = torch.tensor(x_np, dtype=torch.float64, device=device)
+    x = torch.tensor(x_np, dtype=DTYPE, device=device)
     C = (x[:, None] - x[None, :]) ** 2
 
     return mu, nu, C
@@ -168,6 +171,7 @@ def run_benchmark(mu, nu, C, epsilon):
 # Main
 # ---------------------------------------------------------------------------
 def main():
+    global DTYPE, THRESHOLD, CONVERGENCE_CHECK_INTERVAL
     parser = argparse.ArgumentParser(
         description="Benchmark pure-PyTorch log-domain Sinkhorn (GPU) on 1-D Gaussian OT problems."
     )
@@ -177,10 +181,21 @@ def main():
         default="experiments/data",
         help="Directory for the output CSV file (default: experiments/data)",
     )
+    parser.add_argument("--dtype", choices=["float32", "float64"], default="float32",
+                        help="Floating-point precision (default: float32, as in the CUDA solver)")
+    parser.add_argument("--threshold", type=float, default=THRESHOLD,
+                        help="L1 row-marginal tolerance (default: 1e-5)")
+    parser.add_argument("--check-interval", type=int, default=CONVERGENCE_CHECK_INTERVAL,
+                        help="Iterations between convergence checks (default: 20)")
+    parser.add_argument("--output-name", type=str, default="baseline_pytorch.csv")
     args = parser.parse_args()
 
+    DTYPE = torch.float32 if args.dtype == "float32" else torch.float64
+    THRESHOLD = args.threshold
+    CONVERGENCE_CHECK_INTERVAL = args.check_interval
+
     os.makedirs(args.output_dir, exist_ok=True)
-    output_path = os.path.join(args.output_dir, "baseline_pytorch.csv")
+    output_path = os.path.join(args.output_dir, args.output_name)
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is not available.  PyTorch GPU benchmark requires a GPU.")
@@ -191,6 +206,7 @@ def main():
     print("=" * 70)
     print("Pure-PyTorch log-domain Sinkhorn (GPU) baseline benchmark")
     print(f"  GPU: {gpu_name}")
+    print(f"  dtype={args.dtype}  threshold={THRESHOLD:g}  check interval={CONVERGENCE_CHECK_INTERVAL}")
     print("=" * 70)
 
     rows = []

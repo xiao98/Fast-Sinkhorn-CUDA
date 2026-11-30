@@ -89,33 +89,33 @@ python ../scripts/compare_with_pot.py
 
 ## 📊 Performance
 
-Measured on an NVIDIA Tesla T4 (Google Colab), ε = 0.01, convergence threshold 1e-5
-(`experiments/data/baseline_ours.csv`, mean of 10 runs, 20 iterations each):
+Measured on an NVIDIA Tesla T4 (Google Colab), ε = 0.01, mean of 10 runs, everything in one
+session (`experiments/data/`). Our solver and the PyTorch baseline use the same stopping rule
+(float32, L1 row-marginal error < 1e-5, checked every 20 iterations) and both run 20 iterations.
 
-| N | Cost Matrix | Time (ms) | vs. PyTorch log-Sinkhorn (T4) | vs. POT (CPU) |
-|---|-------------|-----------|-------------------------------|---------------|
-| 256 | 0.25 MB | 0.40 | 26× | 8× |
-| 1024 | 4 MB | 0.90 | 41× | 61× |
-| 2048 | 16 MB | 3.3 | 42× | 78× |
-| 4096 | 64 MB | 12.3 | 43× | 89× |
-| 8192 | 256 MB | 47.8 | 46× | 93× |
-| 16384 | 1 GB | 204 | – | – |
+| N | Cost Matrix | Time (ms) | vs. PyTorch log-Sinkhorn (same T4, same stopping rule) | vs. POT (CPU) | vs. our first version |
+|---|-------------|-----------|---------------------------------|---------------|-----------------------|
+| 256 | 0.25 MB | 0.42 | 19× | 8× | 1.1× |
+| 1024 | 4 MB | 0.88 | 11× | 241× | 2.5× |
+| 2048 | 16 MB | 3.3 | 11× | 85× | 2.9× |
+| 4096 | 64 MB | 12.1 | 12× | 99× | 3.2× |
+| 8192 | 256 MB | 48.1 | 11× | 94× | 4.0× |
+| 16384 | 1 GB | 211 | – | – | – |
 
-The baseline timings come from an earlier session and use their own stopping rules (the PyTorch
-baseline runs 30 iterations vs. our 20), so read the ratios as indicative: per iteration the
-speedup over PyTorch is roughly two thirds of the figure shown. Run `./benchmark` for your hardware.
+POT runs in float64 with its own stopping rule, so that column is indicative only.
+Run `./benchmark` for your hardware.
 
 ### Where the speed comes from
 
-The first version gave each row (α update) and each column (β update) its own block. Profiling
+The first version gave each row (α update) and each column (β update) its own block. Timing
 the two kernels separately (`./kernel_timing`) showed the β update was 3–4× slower than the α
 update: the cost matrix is row-major, so walking down a column touches a new cache line per element.
 
 | Change | Effect (T4) |
 |--------|-------------|
-| β update: each thread owns a column and a 64-row chunk, so warps read contiguous segments | β kernel 4.1–6.2× faster (`ablation_beta_access`) |
-| α update: single-pass online LogSumExp instead of a max pass plus a sum pass | α kernel 1.9× faster at N = 8192 |
-| Both together, full solve | 2.5× (N = 1024), 3.0× (N = 2048), 4.3× (N = 8192), 5.3× (N = 16384) |
+| β update: each thread owns a column and a 64-row chunk, so warps read contiguous segments | β kernel 3.6–6.8× faster (`ablation_beta_access`) |
+| α update and marginal error: single-pass online LogSumExp instead of a max pass plus a sum pass | full solve a further 1.1–1.5× faster |
+| Both together, full solve | 2.5× (N = 1024), 2.9× (N = 2048), 4.0× (N = 8192) |
 
 A one-thread-per-column kernel without row chunks was *slower* than the original for N ≤ 2048;
 the chunking is what makes the coalesced layout pay off. For comparison, warp-shuffle reductions
@@ -127,7 +127,7 @@ versus shared-memory-only reductions were worth 1.2×.
   N=4096, ≈4e-6 for ε=0.001). If `convergence_threshold` is below it, the solver stops when
   the error stagnates and sets `SinkhornResult::stalled`.
 - Measured on one GPU model and one problem family (1D grid, Gaussian marginals, squared cost).
-- `paper/` describes and reports the first kernel version; see `experiments/data/README.md`.
+- The two application figures in `paper/` use synthetic data and POT's solver (no Python binding yet).
 
 ## 🧮 GPU Memory Analysis
 

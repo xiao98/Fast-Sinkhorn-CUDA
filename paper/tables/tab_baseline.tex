@@ -2,11 +2,11 @@
 \toprule
 \textbf{Method} & $n{=}256$ & $n{=}512$ & $n{=}1024$ & $n{=}2048$ & $n{=}4096$ \\
 \midrule
-Ours (CUDA) & 0.3 & 0.7 & 2.3 & 9.8 & 40.0 \\
-POT (CPU) & 3.2 & 13.1 & 55.1 & 256.0 & 1097.2 \\
-GeomLoss (GPU) & 37.1 & 24.1 & 23.5 & 80.0 & 304.8 \\
-PyTorch Sinkhorn (GPU) & 10.5 & 10.3 & 36.6 & 135.9 & 533.5 \\
+Ours (CUDA) & 0.4 & 0.5 & 0.9 & 3.3 & 12.1 \\
+POT (CPU) & 3.3 & 10.9 & 213.1 & 275.9 & 1200.5 \\
+GeomLoss (GPU) & 34.0 & 39.6 & 25.5 & 80.4 & 303.1 \\
+PyTorch Sinkhorn (GPU, fp32) & 7.9 & 5.6 & 9.4 & 36.5 & 139.0 \\
 \midrule
-\textbf{Speedup vs.\ POT} & 10$\times$ & 18$\times$ & 24$\times$ & 26$\times$ & 27$\times$ \\
+\textbf{Speedup vs.\ POT} & 8$\times$ & 22$\times$ & 241$\times$ & 85$\times$ & 99$\times$ \\
 \bottomrule
 \end{tabular}

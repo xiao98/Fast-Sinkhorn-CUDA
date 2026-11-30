@@ -5,7 +5,7 @@
 \section{Experiments}
 \label{sec:experiments}
 
-We evaluate \textsc{FastSinkhorn} across six experimental dimensions: baseline comparison, scaling behavior, ablation study, numerical stability, convergence analysis, and real-world applications. All GPU measurements, for our solver and for the GPU baselines, are taken on an NVIDIA Tesla T4 (16\,GB memory, 40 streaming multiprocessors, compute capability 7.5); POT runs on the CPU of the same machine. Our solver works in single precision.
+We evaluate \textsc{FastSinkhorn} along five dimensions: baseline comparison, scaling behavior, ablation study, numerical stability and convergence analysis; we close with two illustrative applications. All GPU measurements, for our solver and for the GPU baselines, are taken on an NVIDIA Tesla T4 (16\,GB memory, 40 streaming multiprocessors, compute capability 7.5); POT runs on the CPU of the same machine. Our solver works in single precision.
 
 \subsection{Baseline Comparisons}
 \label{sec:exp_baselines}
@@ -17,11 +17,11 @@ We compare against three widely-used implementations:
     \item \textbf{PyTorch Sinkhorn}: Log-domain Sinkhorn implemented in pure PyTorch (GPU).
 \end{itemize}
 
-All methods solve the same problem: OT between two random distributions on a uniform 1D grid with squared Euclidean cost and $\varepsilon = 0.01$. We measure wall-clock time (excluding data transfer) averaged over 10 runs after 3 warmup runs. Each implementation uses its own stopping rule, so iteration counts differ: our solver stops when the $\ell_1$ row-marginal error falls below $10^{-5}$, checked every 20 iterations (20 iterations at $\varepsilon = 0.01$); the PyTorch baseline checks every 10 iterations and stops after 30.
+All methods solve the same problem: OT between two Gaussian-shaped distributions on a uniform 1D grid with squared Euclidean cost and $\varepsilon = 0.01$. We measure wall-clock time (excluding data transfer) averaged over 10 runs after 3 warmup runs; all numbers in this section come from a single session on one machine. The PyTorch baseline is run with exactly our stopping rule---single precision, $\ell_1$ row-marginal error below $10^{-5}$, checked every 20 iterations---and performs the same number of iterations as our solver in every configuration (20 at $\varepsilon = 0.01$) with transport costs agreeing to six digits, so this comparison is like for like. We also report it in double precision. POT (double precision, its own stopping rule with threshold $10^{-9}$) and GeomLoss are run with their usual settings and are indicative only.
 
 \begin{table}[t]
 \centering
-\caption{Wall-clock time (ms) for varying problem sizes with $\varepsilon = 0.01$. All GPU methods run on the same Tesla T4; POT runs on the CPU.}
+\caption{Wall-clock time (ms) for varying problem sizes with $\varepsilon = 0.01$. All GPU methods run on the same Tesla T4; POT runs on the CPU. Only the single-precision PyTorch row uses the same stopping rule as ours.}
 \label{tab:baselines}
 \vspace{0.5em}
 \small
@@ -29,18 +29,20 @@ All methods solve the same problem: OT between two random distributions on a uni
 \toprule
 \textbf{Method} & $n{=}256$ & $n{=}512$ & $n{=}1024$ & $n{=}2048$ & $n{=}4096$ & $n{=}8192$ \\
 \midrule
-POT (CPU) & 3.2 & 13.1 & 55.1 & 256.0 & 1097.2 & 4462.1 \\
-GeomLoss (T4) & 37.1 & 24.1 & 23.5 & 80.0 & 304.8 & 1193.5 \\
-PyTorch Sinkhorn (T4) & 10.5 & 10.3 & 36.6 & 135.9 & 533.5 & 2174.5 \\
-\textbf{Ours (T4)} & \textbf{0.3} & \textbf{0.7} & \textbf{2.3} & \textbf{9.8} & \textbf{40.0} & \textbf{205.8} \\
+POT (CPU, fp64) & 3.3 & 10.9 & 213 & 276 & 1201 & 4537 \\
+GeomLoss (fp32) & 34.0 & 39.6 & 25.5 & 80.4 & 303 & 1184 \\
+PyTorch Sinkhorn (fp64) & 7.0 & 7.0 & 24.1 & 88.9 & 346 & 1389 \\
+PyTorch Sinkhorn (fp32) & 7.9 & 5.6 & 9.4 & 36.5 & 139 & 546 \\
+Ours, first version & 0.5 & 1.0 & 2.2 & 9.4 & 38.2 & 193 \\
+\textbf{Ours} & \textbf{0.4} & \textbf{0.5} & \textbf{0.9} & \textbf{3.3} & \textbf{12.1} & \textbf{48.1} \\
 \midrule
-\textbf{Speedup vs.\ POT} & 9.9$\times$ & 18.2$\times$ & 24.3$\times$ & 26.2$\times$ & 27.4$\times$ & 21.7$\times$ \\
-\textbf{Speedup vs.\ PyTorch} & 32.1$\times$ & 14.3$\times$ & 16.2$\times$ & 13.9$\times$ & 13.3$\times$ & 10.6$\times$ \\
+\textbf{Speedup vs.\ PyTorch (fp32)} & 18.7$\times$ & 11.5$\times$ & 10.6$\times$ & 11.2$\times$ & 11.5$\times$ & 11.4$\times$ \\
+Speedup vs.\ first version & 1.1$\times$ & 2.1$\times$ & 2.5$\times$ & 2.9$\times$ & 3.2$\times$ & 4.0$\times$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Compared to POT (CPU), our solver is $10$--$27\times$ faster. Compared to the PyTorch log-domain Sinkhorn on the same GPU it is $11$--$32\times$ faster in wall-clock time; because the two solvers stop after different numbers of iterations (20 vs.\ 30), the per-iteration speedup is the fairer figure, and it ranges from $7\times$ ($n = 8192$) to $21\times$ ($n = 256$). GeomLoss is reported for reference only: it computes a debiased Sinkhorn divergence with its own $\varepsilon$-scaling schedule, so it solves a different problem and its timings are not directly comparable.
+Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Against the PyTorch solver under an identical stopping rule, our solver is $11$--$12\times$ faster for $n \geq 512$ ($11.4\times$ at $n = 8192$) and $19\times$ faster at $n = 256$, where PyTorch is dominated by per-call overhead. In double precision the PyTorch solver is a further $2.5\times$ slower on this GPU for $n \geq 1024$. Compared to POT on the CPU (a 2-core Xeon at 2.0\,GHz, whose timings are noisy, see the $n = 1024$ entry) our solver is $8\times$ faster at $n = 256$ and $85$--$99\times$ faster for $n \geq 2048$. GeomLoss computes a debiased Sinkhorn divergence with its own $\varepsilon$-scaling schedule, so it solves a different problem and its timings are not directly comparable. The row ``first version'' is the straightforward implementation with one block per row and per column and a two-pass LogSumExp; the kernels of Section~\ref{sec:method} improve on it by $2.5\times$ at $n = 1024$ and $4.0\times$ at $n = 8192$.
 
 \begin{figure}[t]
     \centering
@@ -52,7 +54,7 @@ Table~\ref{tab:baselines} and Figure~\ref{fig:baselines} show the results. Compa
 \subsection{Scaling Behavior}
 \label{sec:exp_scaling}
 
-We evaluate our solver for problem sizes from $n = 64$ to $n = 16{,}384$ with $\varepsilon = 0.01$. Figure~\ref{fig:scaling} shows the results. For $n \geq 1024$ computation time grows roughly quadratically with $n$, consistent with the $O(n^2)$ per-iteration cost of dense matrix operations; below that, kernel launch overhead dominates. Device memory is dominated by the $n \times n$ cost matrix (1024\,MB for $n = 16{,}384$) on top of a fixed ${\sim}110$\,MB CUDA context. The solver stops at the first convergence check (20 iterations) for every size, consistent with a convergence rate that depends on $\varepsilon$ rather than $n$ (Theorem~\ref{thm:convergence}). The largest problem, $n = 16{,}384$, takes 1.08 seconds on a single T4.
+We evaluate our solver for problem sizes from $n = 64$ to $n = 16{,}384$ with $\varepsilon = 0.01$. Figure~\ref{fig:scaling} shows the results. For $n \geq 1024$ computation time grows roughly quadratically with $n$, consistent with the $O(n^2)$ per-iteration cost of dense matrix operations; below that, kernel launch overhead dominates (about 0.34\,ms for 20 iterations). Device memory is dominated by the $n \times n$ cost matrix (1024\,MB for $n = 16{,}384$) plus the $3\%$ column-reduction buffer, on top of a fixed ${\sim}110$\,MB CUDA context. The solver stops at the first convergence check (20 iterations) for every size, consistent with a convergence rate that depends on $\varepsilon$ rather than $n$ (Theorem~\ref{thm:convergence}). The largest problem, $n = 16{,}384$, takes 211\,ms on a single T4.
 
 \begin{figure}[t]
     \centering
@@ -64,11 +66,34 @@ We evaluate our solver for problem sizes from $n = 64$ to $n = 16{,}384$ with $\
 \subsection{Ablation Study}
 \label{sec:exp_ablation}
 
-We vary one design choice at a time, using $n = m = 2048$ and $\varepsilon = 0.01$ as the reference configuration. Each group is measured within a single binary and normalized to its own reference row.
+We quantify the contribution of each kernel design choice. All timings are on the Tesla T4 with $\varepsilon = 0.01$.
+
+\paragraph{Column access.} Timing the two update kernels of the first version separately shows that the column ($\bbeta$) update is $3.2$--$4.0\times$ slower than the row ($\balpha$) update on the same matrix. Table~\ref{tab:beta_access} compares three layouts for the column reduction. The tiled kernel of Section~\ref{sec:memory} is $3.6$--$6.8\times$ faster than the strided one, with results agreeing to $9 \times 10^{-8}$. Giving each column a single thread that streams over all rows also has coalesced loads, but exposes too little parallelism: it is slower than the strided kernel for $n \leq 2048$ ($0.58\times$ at $n = 1024$) and only reaches $3.5\times$ at $n = 8192$. The chunk height matters most for small problems: $H = 1024$ is no better than a single stream at $n = 1024$, while for $n \geq 4096$ all heights from 64 to 1024 are within $35\%$ of each other.
 
 \begin{table}[t]
 \centering
-\caption{Ablation study: time (ms) for $n = m = 2048$, $\varepsilon = 0.01$ on a Tesla T4. Slowdowns are relative to the reference row of each group.}
+\caption{Time per $\bbeta$-update (ms) for different column-reduction layouts.}
+\label{tab:beta_access}
+\vspace{0.5em}
+\small
+\begin{tabular}{l r r r r}
+\toprule
+\textbf{Layout} & $n{=}1024$ & $n{=}2048$ & $n{=}4096$ & $n{=}8192$ \\
+\midrule
+Strided, one block per column & 0.080 & 0.325 & 1.739 & 8.080 \\
+Stream, one thread per column & 0.136 & 0.548 & 0.996 & 2.282 \\
+Tiled, $H = 1024$ & 0.146 & 0.244 & 0.395 & 1.223 \\
+Tiled, $H = 256$ & 0.042 & 0.087 & 0.291 & 1.163 \\
+Tiled, $H = 64$ (ours) & 0.022 & 0.079 & 0.289 & 1.192 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{End-to-end effect.} Table~\ref{tab:ablation} reports the full solve at $n = 2048$ for three builds of the library. The tiled column kernel alone makes the solve $2.5\times$ faster; replacing the two-pass LogSumExp in the row and marginal-error kernels by the single-pass update adds another $1.14\times$ ($1.49\times$ at $n = 8192$). After both changes the row and column updates take the same time to within $20\%$ for $n \geq 1024$.
+
+\begin{table}[t]
+\centering
+\caption{Ablation study: full solve for $n = m = 2048$, $\varepsilon = 0.01$ on a Tesla T4.}
 \label{tab:ablation}
 \vspace{0.5em}
 \small
@@ -76,30 +101,28 @@ We vary one design choice at a time, using $n = m = 2048$ and $\varepsilon = 0.0
 \toprule
 \textbf{Configuration} & \textbf{Time (ms)} & \textbf{Iterations} & \textbf{Relative} \\
 \midrule
-Warp-shuffle reduction (ours) & 11.0 & 20 & $1.00\times$ \\
-Shared-memory-only reduction & 13.3 & 20 & $1.21\times$ \\
+Full system (ours) & 3.3 & 20 & $1.00\times$ \\
+Two-pass LogSumExp in row kernels & 3.7 & 20 & $1.14\times$ \\
+\quad + strided column kernel (first version) & 9.4 & 20 & $2.87\times$ \\
 \midrule
-Block size = 256 (ours) & 12.7 & 20 & $1.00\times$ \\
-Block size = 64 & 14.1 & 20 & $1.11\times$ \\
-Block size = 128 & 12.4 & 20 & $0.98\times$ \\
-Block size = 512 & 12.9 & 20 & $1.02\times$ \\
-\midrule
-Check interval = 10 & 10.9 & 20 & $1.00\times$ \\
-Check interval = 1 & 11.2 & 17 & $1.03\times$ \\
-Check interval = 5 & 11.1 & 20 & $1.02\times$ \\
-Check interval = 20 & 10.6 & 20 & $0.98\times$ \\
-Check interval = 50 & 29.5 & 50 & $2.72\times$ \\
-Check interval = 100 & 61.3 & 100 & $5.65\times$ \\
+Check interval = 10 & 3.4 & 20 & $1.00\times$ \\
+Check interval = 1 & 4.3 & 17 & $1.27\times$ \\
+Check interval = 5 & 3.5 & 20 & $1.04\times$ \\
+Check interval = 20 & 3.3 & 20 & $0.96\times$ \\
+Check interval = 50 & 8.1 & 50 & $2.40\times$ \\
+Check interval = 100 & 16.2 & 100 & $4.78\times$ \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:ablation} shows that warp-level shuffle reductions give a $1.21\times$ speedup over a shared-memory-only reduction ($1.17$--$1.26\times$ across $n = 512$ to $4096$). Block size has little effect between 128 and 512 threads; 64 threads is $11\%$ slower. The cost of a convergence check is small: checking every iteration costs only $3\%$. Large check intervals are counter-productive on this problem, because the solver converges in about 17 iterations and can only stop at a multiple of the interval, so an interval of 50 or 100 overshoots by a factor of $3$--$6$. A separate per-kernel measurement shows that the $\bbeta$-update, which reads the row-major cost matrix column-wise, is $3.2$--$4.0\times$ slower than the $\balpha$-update; this strided access is the main remaining inefficiency.
+\paragraph{Convergence checks.} Checking the marginal error after every iteration costs $1.27\times$; an interval of 5 or more makes the overhead negligible. Large intervals are counter-productive on this problem, because the solver converges in about 17 iterations and can only stop at a multiple of the interval, so an interval of 50 or 100 overshoots by a factor of $2.4$--$4.8$.
+
+\paragraph{Reduction primitive.} On the first version of the kernels, where every block reduces a full row or column, warp-shuffle reductions made the solve $1.21\times$ faster than a shared-memory-only tree reduction, and block sizes between 128 and 512 threads were within $4\%$ of each other (64 threads: $11\%$ slower). The reduction primitive is thus a second-order effect compared with the memory access pattern.
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=0.85\linewidth]{figures/fig_ablation.pdf}
-    \caption{Ablation study: contribution of each optimization to overall performance. Times are for the full solve at $n = 2048$, $\varepsilon = 0.01$.}
+    \caption{Ablation study: full solve at $n = 2048$, $\varepsilon = 0.01$ for the kernel variants and convergence-check intervals of Table~\ref{tab:ablation}.}
     \label{fig:ablation}
 \end{figure}
 
@@ -112,7 +135,7 @@ A critical advantage of our log-domain formulation is robustness for small $\var
     \item \textbf{Standard-domain}: computes Gibbs kernel $K = \exp(-C/\varepsilon)$ and scaling vectors $u, v$.
 \end{itemize}
 
-Figure~\ref{fig:stability} shows the results. The standard-domain solver (single precision) breaks down for $\varepsilon \leq 10^{-3}$: the Gibbs kernel $\exp(-C_{ij}/\varepsilon)$ underflows to zero and the scaling vectors become non-finite. Our log-domain solver never produces non-finite values. It converges to the $10^{-5}$ tolerance down to $\varepsilon = 5 \times 10^{-4}$; at $\varepsilon = 10^{-4}$ the marginal error stagnates at $4 \times 10^{-5}$, the single-precision floor for that $\varepsilon$, while the transport cost remains accurate. Both methods agree on the transport cost to six digits for $\varepsilon \geq 0.005$. When the cost matrix is rescaled, the standard-domain solver fails as soon as $\max C / \varepsilon \geq 10^3$, whereas the log-domain solver converges up to $\max C / \varepsilon = 10^3$ and stagnates at an error of $3$--$4 \times 10^{-5}$ for $\max C / \varepsilon = 10^4$. For $\max C / \varepsilon \geq 10^5$ neither method is usable: the log-domain solver stays finite but does not converge within 5000 iterations.
+Figure~\ref{fig:stability} shows the results. The standard-domain solver (single precision) breaks down for $\varepsilon \leq 10^{-3}$: the Gibbs kernel $\exp(-C_{ij}/\varepsilon)$ underflows to zero and the scaling vectors become non-finite. Our log-domain solver never produces non-finite values. It converges to the $10^{-5}$ tolerance down to $\varepsilon = 5 \times 10^{-4}$ (about $8 \times 10^{-6}$ at $\varepsilon \leq 10^{-3}$); at $\varepsilon = 10^{-4}$ the marginal error stagnates at $4 \times 10^{-5}$, the single-precision floor for that $\varepsilon$, while the transport cost remains accurate. Both methods agree on the transport cost to six digits for $\varepsilon \geq 0.005$. When the cost matrix is rescaled, the standard-domain solver fails as soon as $\max C / \varepsilon \geq 10^3$, whereas the log-domain solver converges up to $\max C / \varepsilon = 10^3$ and stagnates at an error of $3$--$4 \times 10^{-5}$ for $\max C / \varepsilon = 10^4$. For $\max C / \varepsilon \geq 10^5$ neither method is usable: the log-domain solver stays finite but does not converge within 5000 iterations.
 
 \begin{figure}[t]
     \centering
@@ -136,22 +159,22 @@ We record the marginal error at each convergence check to visualize the converge
 \subsection{Applications}
 \label{sec:exp_applications}
 
-We demonstrate practical utility on two tasks:
+We illustrate two typical uses of entropic OT plans at the problem sizes targeted by our solver. Both examples use synthetic data, and since our library has no Python interface yet, the plans shown in the figures are computed with POT's Sinkhorn solver at the same $\varepsilon$; they illustrate the use cases and are not an evaluation of our implementation.
 
-\paragraph{Image color transfer.} Given a source and target image, we sample $N = 512$ pixels from each, compute the OT plan between their RGB distributions ($\varepsilon = 0.01$), and apply barycentric mapping to transfer the color palette. Figure~\ref{fig:color_transfer} shows qualitative results: the warm color palette of the source image is successfully transferred to match the cool target palette.
+\paragraph{Image color transfer.} Given a synthetic source and target image, we sample $N = 512$ pixels from each, compute the OT plan between their RGB distributions ($\varepsilon = 0.01$), and apply barycentric mapping to transfer the color palette (Figure~\ref{fig:color_transfer}).
 
-\paragraph{3D point cloud matching.} We compute OT correspondences between two 3D point clouds ($n = 200$ points each), where the target is a rotated and translated copy of the source with added Gaussian noise. Figure~\ref{fig:point_cloud} shows that the OT plan recovers accurate correspondences between the two clouds.
+\paragraph{3D point cloud matching.} We compute OT correspondences between two synthetic 3D point clouds ($n = 200$ points each), where the target is a rotated and translated copy of the source with added Gaussian noise (Figure~\ref{fig:point_cloud}).
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=\linewidth]{figures/fig_color_transfer.pdf}
-    \caption{Image color transfer via optimal transport. The source image's warm palette is transformed to match the target's cool palette through barycentric mapping of the OT plan.}
+    \caption{Image color transfer via optimal transport (synthetic images; plan computed with POT). The source image's warm palette is transformed to match the target's cool palette through barycentric mapping of the OT plan.}
     \label{fig:color_transfer}
 \end{figure}
 
 \begin{figure}[t]
     \centering
     \includegraphics[width=\linewidth]{figures/fig_point_cloud.pdf}
-    \caption{3D point cloud matching. (a)~Source and target point clouds. (b)~OT correspondences (green lines) connecting matched points.}
+    \caption{3D point cloud matching (synthetic data; plan computed with POT). (a)~Source and target point clouds. (b)~OT correspondences (green lines) connecting matched points.}
     \label{fig:point_cloud}
 \end{figure}

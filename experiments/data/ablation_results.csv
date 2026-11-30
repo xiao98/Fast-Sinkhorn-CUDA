@@ -1,13 +1,10 @@
 config,n,epsilon,time_ms_mean,time_ms_std,iterations,converged,notes
-full_system,2048,0.01,10.96,0.259,20,1,
-shared_mem_only,2048,0.01,13.287,0.11,20,1,
-block_size_64,2048,0.01,14.091,0.914,20,1,
-block_size_128,2048,0.01,12.407,0.126,20,1,
-block_size_256,2048,0.01,12.652,0.139,20,1,
-block_size_512,2048,0.01,12.913,0.175,20,1,
-check_interval_1,2048,0.01,11.22,0.359,17,1,sync every iter (max overhead)
-check_interval_5,2048,0.01,11.065,0.295,20,1,
-check_interval_10,2048,0.01,10.853,0.241,20,1,
-check_interval_20,2048,0.01,10.62,0.178,20,1,
-check_interval_50,2048,0.01,29.546,0.882,50,1,rare sync (may overshoot convergence)
-check_interval_100,2048,0.01,61.275,0.668,100,1,rare sync (may overshoot convergence)
+first_version,2048,0.01,9.369,0.17,20,1,2e5cf45
+two_pass_rows,2048,0.01,3.723,0.02,20,1,77d5091+chunk64
+full_system,2048,0.01,3.26,0.013,20,1,eb4b0be
+check_interval_1,2048,0.01,4.315,0.029,17,1,sync every iter (max overhead)
+check_interval_5,2048,0.01,3.541,0.016,20,1,
+check_interval_10,2048,0.01,3.389,0.058,20,1,
+check_interval_20,2048,0.01,3.251,0.01,20,1,
+check_interval_50,2048,0.01,8.132,0.314,50,1,rare sync (may overshoot convergence)
+check_interval_100,2048,0.01,16.215,0.239,100,1,rare sync (may overshoot convergence)

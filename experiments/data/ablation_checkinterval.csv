@@ -1,7 +1,7 @@
 config,n,epsilon,time_ms_mean,time_ms_std,iterations,converged,notes
-check_interval_1,2048,0.01,4.373,0.028,17,1,sync every iter (max overhead)
-check_interval_5,2048,0.01,3.653,0.204,20,1,
-check_interval_10,2048,0.01,3.427,0.198,20,1,
-check_interval_20,2048,0.01,3.234,0.006,20,1,
-check_interval_50,2048,0.01,7.957,0.066,50,1,rare sync (may overshoot convergence)
-check_interval_100,2048,0.01,16.112,0.316,100,1,rare sync (may overshoot convergence)
+check_interval_1,2048,0.01,4.315,0.029,17,1,sync every iter (max overhead)
+check_interval_5,2048,0.01,3.541,0.016,20,1,
+check_interval_10,2048,0.01,3.389,0.058,20,1,
+check_interval_20,2048,0.01,3.251,0.010,20,1,
+check_interval_50,2048,0.01,8.132,0.314,50,1,rare sync (may overshoot convergence)
+check_interval_100,2048,0.01,16.215,0.239,100,1,rare sync (may overshoot convergence)

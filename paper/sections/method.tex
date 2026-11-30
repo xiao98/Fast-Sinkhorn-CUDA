@@ -28,7 +28,11 @@ The Sinkhorn dual updates (Eqs.~\ref{eq:sinkhorn_alpha}--\ref{eq:sinkhorn_beta})
 \subsection{CUDA Parallelization Strategy}
 \label{sec:cuda_strategy}
 
-Each dual update requires computing one LogSumExp per row (for $\balpha$) or per column (for $\bbeta$). We assign \textbf{one CUDA thread block per row/column}, with threads within the block cooperating on the reduction. This provides $n$ (or $m$) independent blocks---sufficient to saturate modern GPUs for $n \geq 256$.
+Each dual update requires one LogSumExp per row (for $\balpha$) or per column (for $\bbeta$). The cost matrix is stored row-major, so the two directions have very different memory behavior and we parallelize them differently:
+\begin{itemize}
+    \item \textbf{Row reduction ($\balpha$).} One thread block per row. The $B$ threads of block $i$ read row $i$ with stride $B$, so the threads of a warp load consecutive addresses, and cooperate on the reduction (Section~\ref{sec:warp_reductions}).
+    \item \textbf{Column reduction ($\bbeta$).} One thread per (column, row-chunk) pair. The threads of a warp own adjacent columns and walk down a chunk of $H$ rows together, so every load is again a contiguous segment of a row. A second, small kernel combines the per-chunk partial results (Section~\ref{sec:memory}).
+\end{itemize}
 
 Algorithm~\ref{alg:sinkhorn} presents the complete procedure.
 
@@ -43,12 +47,15 @@ Algorithm~\ref{alg:sinkhorn} presents the complete procedure.
 \FOR{$k = 1, 2, \ldots, K$}
     \STATE \texttt{updateAlphaKernel}$\langle\langle\langle n, B \rangle\rangle\rangle$: \COMMENT{one block per row}
     \STATE \quad $\alpha_i \gets -\eps \cdot \mathrm{BlockLSE}_{j}\!\left(\frac{\beta_j - C_{ij}}{\eps} + \log \nu_j\right)$ for each block $i$
-    \STATE \texttt{updateBetaKernel}$\langle\langle\langle m, B \rangle\rangle\rangle$: \COMMENT{one block per column}
-    \STATE \quad $\beta_j \gets -\eps \cdot \mathrm{BlockLSE}_{i}\!\left(\frac{\alpha_i - C_{ij}}{\eps} + \log \mu_i\right)$ for each block $j$
+    \STATE \texttt{updateBetaPartialKernel}$\langle\langle\langle (\lceil m/B' \rceil, \lceil n/H \rceil), B' \rangle\rangle\rangle$: \COMMENT{one thread per (column, row chunk)}
+    \STATE \quad $(M_{rj}, S_{rj}) \gets \mathrm{OnlineLSE}_{i \in \text{chunk } r}\!\left(\frac{\alpha_i - C_{ij}}{\eps} + \log \mu_i\right)$
+    \STATE \texttt{updateBetaCombineKernel}: $\beta_j \gets -\eps \left( M_j + \log \sum_r S_{rj}\, e^{M_{rj} - M_j} \right)$, $M_j = \max_r M_{rj}$
     \IF{$k \bmod c = 0$}
         \STATE Compute marginal error: $\mathrm{err} = \sum_i |r_i - \mu_i|$ \COMMENT{amortize sync}
         \IF{$\mathrm{err} < \tau$}
             \STATE \textbf{break} (converged)
+        \ELSIF{$\mathrm{err}$ has not improved for 50 iterations}
+            \STATE \textbf{break} (stalled at the single-precision floor)
         \ENDIF
     \ENDIF
 \ENDFOR
@@ -57,38 +64,47 @@ Algorithm~\ref{alg:sinkhorn} presents the complete procedure.
 \end{algorithmic}
 \end{algorithm}
 
-\subsection{Warp-Level Reductions}
+\subsection{Single-Pass LogSumExp and Warp-Level Reductions}
 \label{sec:warp_reductions}
 
-The LogSumExp computation requires two reductions per row/column: a max-reduction (Pass~1) and a sum-reduction (Pass~2). We implement these using a \emph{hierarchical reduction} scheme:
+\paragraph{Online LogSumExp.} Evaluating Eq.~\eqref{eq:logsumexp} literally takes two passes over the data: one for the maximum and one for the sum. Since the kernels are bound by memory traffic, we instead fold each value into a running pair $(M, S)$ with $S = \sum_k e^{x_k - M}$ in a single pass:
+\begin{equation}
+    \label{eq:online_lse}
+    (M, S) \gets
+    \begin{cases}
+        \left(x,\ S\, e^{M - x} + 1\right) & \text{if } x > M, \\
+        \left(M,\ S + e^{x - M}\right) & \text{otherwise,}
+    \end{cases}
+\end{equation}
+starting from $(-\infty, 0)$; the result is $M + \log S$. Every exponent is non-positive, so the update is as stable as the two-pass form, and it costs one exponential per element in either branch. Two partial results combine as $M = \max(M_1, M_2)$, $S = S_1 e^{M_1 - M} + S_2 e^{M_2 - M}$, which is what makes the scheme parallel.
 
-\paragraph{Intra-warp reduction.} Within each warp (32 threads), we use the \texttt{\_\_shfl\_down\_sync} instruction to perform butterfly reductions in $\log_2(32) = 5$ steps, without any shared memory access or synchronization barriers. For the max-reduction:
+\paragraph{Hierarchical block reduction.} In the row kernel, each thread accumulates its own $(M_t, S_t)$ over its share of the row. The block then reduces the maxima to $M$, and reduces the rescaled sums $S_t e^{M_t - M}$. Both reductions are hierarchical. Within each warp (32 threads), we use the \texttt{\_\_shfl\_down\_sync} instruction to perform a butterfly reduction in $\log_2(32) = 5$ steps, without any shared memory access or synchronization barrier:
 \begin{equation}
     \texttt{val} \gets \max(\texttt{val},\ \texttt{\_\_shfl\_down\_sync}(\texttt{0xFFFFFFFF}, \texttt{val}, \texttt{offset}))
 \end{equation}
-for offsets $16, 8, 4, 2, 1$. The sum-reduction replaces $\max$ with $+$.
-
-\paragraph{Cross-warp reduction.} With block size $B = 256$ (8 warps), each warp's result is written to shared memory (one slot per warp). The first warp then performs a final warp-level reduction across these 8 values.
-
-This two-level design eliminates shared memory bank conflicts for intra-warp communication, avoids \texttt{\_\_syncthreads()} barriers within warps, and requires only $32$ shared memory slots regardless of block size.
+for offsets $16, 8, 4, 2, 1$ (the sum-reduction replaces $\max$ with $+$). With block size $B = 256$ (8 warps), each warp's result is then written to shared memory (one slot per warp) and the first warp performs a final warp-level reduction across these 8 values. This requires only $32$ shared memory slots regardless of block size.
 
 \subsection{Memory Layout and Access Patterns}
 \label{sec:memory}
 
 The cost matrix $C$ dominates memory usage at $O(nm)$ floats, while dual potentials require only $O(n + m)$---negligible in comparison. For $n = m = 8192$, the cost matrix occupies 256\,MB and the potentials add $\sim$64\,KB.
 
-\paragraph{Coalesced access.} The cost matrix is stored in row-major order. In the $\balpha$-update kernel, block $i$ reads row $i$ of $C$ sequentially---threads within a warp access consecutive addresses, achieving coalesced global memory loads. The $\bbeta$-update kernel accesses column $j$ with stride $m$, which is less favorable; however, the L2 cache (typically 4--6\,MB on modern GPUs) mitigates this when the cost matrix fits in cache.
+\paragraph{Coalesced column reduction.} The cost matrix is stored in row-major order. The natural design for the $\bbeta$-update mirrors the row kernel: one block per column $j$, whose threads read $C_{ij}$ with stride $m$. Every thread of a warp then touches a different cache line, and we measured this kernel to be $3$--$4\times$ slower than the row kernel on the same matrix (Section~\ref{sec:exp_ablation}). We therefore turn the layout around: thread $t$ of a block owns column $j$, its neighbor owns column $j{+}1$, and all of them iterate over the same rows $i = rH, \ldots, (r{+}1)H - 1$. At each step the warp reads $C_{i,j}, \ldots, C_{i,j+31}$, a single contiguous 128-byte segment. Each thread reduces its $H$ values with the online update of Eq.~\eqref{eq:online_lse} and stores $(M_{rj}, S_{rj})$; a second kernel with one thread per column combines the $\lceil n/H \rceil$ partial results.
+
+The chunk height $H$ trades parallelism against the size of the intermediate buffer. With $H = n$ (one thread per column, no second kernel) there are only $m$ threads and the kernel is slower than the strided one for $n \leq 2048$; small chunks expose $nm/H$ threads and keep all streaming multiprocessors busy. We use $H = 64$ and $B' = 128$ columns per block. The buffer holds $2 \lceil n/H \rceil m$ floats, about $3\%$ of the cost matrix.
 
 \paragraph{Precomputed log-weights.} We precompute $\log \mu_i$ and $\log \nu_j$ on the host and transfer them once, avoiding repeated logarithm computations on the GPU.
 
 \subsection{Convergence Monitoring}
 \label{sec:convergence}
 
-The marginal error $\mathrm{err} = \sum_i |r_i - \mu_i|$, where $r_i = \sum_j \pi^\eps_{ij}$ is the row marginal, requires a GPU-to-CPU data transfer for the scalar result. To amortize this synchronization cost, we check convergence every $c = 10$ iterations (configurable). The row marginal is computed in log-domain:
+The marginal error $\mathrm{err} = \sum_i |r_i - \mu_i|$, where $r_i = \sum_j \pi^\eps_{ij}$ is the row marginal, requires a GPU-to-CPU data transfer for the scalar result. We check convergence every $c = 10$ iterations (configurable); the check costs one extra row reduction, about a third of an iteration. The row marginal is computed in log-domain:
 \begin{equation}
     \log r_i = \log \mu_i + \LSE_j\!\left(\frac{\alpha_i + \beta_j - C_{ij}}{\eps} + \log \nu_j\right),
 \end{equation}
 which reuses the same LogSumExp kernel structure as the dual updates.
+
+\paragraph{Single-precision floor.} All arithmetic is in single precision. The exponent $(\alpha_i + \beta_j - C_{ij})/\eps$ amplifies the rounding error of the potentials by $1/\eps$, so the computed marginal error cannot fall below a floor that grows with $1/\eps$ and with the problem size (Section~\ref{sec:exp_convergence}). A tolerance $\tau$ below this floor would make the loop run to the iteration limit without any further progress. The solver therefore tracks the best error seen so far and stops once it is below $10^{-3}$ and has not improved by at least $1\%$ for 50 iterations, reporting the result as \emph{stalled} rather than converged.
 
 \subsection{Complexity Analysis}
 
