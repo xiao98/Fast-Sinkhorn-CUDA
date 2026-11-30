@@ -40,7 +40,9 @@ void launchUpdateAlpha(
 
 void launchUpdateBeta(
     const float* d_C, const float* d_log_mu, const float* d_alpha,
-    float* d_beta, int n, int m, float eps);
+    float* d_beta, float* d_work, int n, int m, float eps);
+
+size_t betaWorkspaceSize(int n, int m);
 
 float launchComputeMarginalError(
     const float* d_C, const float* d_alpha, const float* d_beta,
@@ -136,6 +138,7 @@ static void runConvergenceTrace(
     float* d_beta    = nullptr;
     float* d_errors  = nullptr;
     float* d_scalar  = nullptr;
+    float* d_work    = nullptr;
 
     size_t mat_bytes = static_cast<size_t>(N) * N * sizeof(float);
     size_t vec_bytes = N * sizeof(float);
@@ -148,6 +151,7 @@ static void runConvergenceTrace(
     CUDA_CHECK(cudaMalloc(&d_beta,   vec_bytes));
     CUDA_CHECK(cudaMalloc(&d_errors, vec_bytes));
     CUDA_CHECK(cudaMalloc(&d_scalar, sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_work,   betaWorkspaceSize(N, N) * sizeof(float)));
 
     // ------------------------------------------------------------------
     // Upload data
@@ -183,7 +187,7 @@ static void runConvergenceTrace(
     // ------------------------------------------------------------------
     for (int iter = 0; iter < max_iter; ++iter) {
         launchUpdateAlpha(d_C, d_log_nu, d_beta, d_alpha, N, N, eps);
-        launchUpdateBeta(d_C, d_log_mu, d_alpha, d_beta, N, N, eps);
+        launchUpdateBeta(d_C, d_log_mu, d_alpha, d_beta, d_work, N, N, eps);
 
         if ((iter + 1) % check_interval == 0) {
             float error = launchComputeMarginalError(
@@ -215,6 +219,7 @@ static void runConvergenceTrace(
     cudaFree(d_beta);
     cudaFree(d_errors);
     cudaFree(d_scalar);
+    cudaFree(d_work);
 }
 
 // ============================================================================

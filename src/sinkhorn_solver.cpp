@@ -28,7 +28,9 @@ void launchUpdateAlpha(
 
 void launchUpdateBeta(
     const float* d_C, const float* d_log_mu, const float* d_alpha,
-    float* d_beta, int n, int m, float eps);
+    float* d_beta, float* d_work, int n, int m, float eps);
+
+size_t betaWorkspaceSize(int n, int m);
 
 float launchComputeMarginalError(
     const float* d_C, const float* d_alpha, const float* d_beta,
@@ -65,6 +67,7 @@ struct SinkhornSolver::Impl {
     float* d_beta    = nullptr;  // Dual potential β [m]
     float* d_errors  = nullptr;  // Per-row marginal errors [n]
     float* d_scalar  = nullptr;  // Scalar workspace [1]
+    float* d_work    = nullptr;  // β update workspace [betaWorkspaceSize(n, m)]
 
     // Host copies of the marginals (for the dual objective)
     std::vector<float> h_mu, h_nu;
@@ -107,6 +110,7 @@ struct SinkhornSolver::Impl {
         CUDA_CHECK(cudaMalloc(&d_beta,   m * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&d_errors, n * sizeof(float)));
         CUDA_CHECK(cudaMalloc(&d_scalar, sizeof(float)));
+        CUDA_CHECK(cudaMalloc(&d_work,   betaWorkspaceSize(n, m) * sizeof(float)));
 
         // Initialize potentials to zero
         CUDA_CHECK(cudaMemset(d_alpha, 0, n * sizeof(float)));
@@ -127,6 +131,7 @@ struct SinkhornSolver::Impl {
         if (d_beta)   { cudaFree(d_beta);   d_beta = nullptr; }
         if (d_errors) { cudaFree(d_errors); d_errors = nullptr; }
         if (d_scalar) { cudaFree(d_scalar); d_scalar = nullptr; }
+        if (d_work)   { cudaFree(d_work);   d_work = nullptr; }
         n_ = 0;
         m_ = 0;
     }
@@ -187,7 +192,7 @@ struct SinkhornSolver::Impl {
 
             // Step 2: Update β given α
             //   β_j = -ε · LSE_i( (α_i - C_{ij}) / ε + log(μ_i) )
-            launchUpdateBeta(d_C, d_log_mu, d_alpha, d_beta, n_, m_, eps);
+            launchUpdateBeta(d_C, d_log_mu, d_alpha, d_beta, d_work, n_, m_, eps);
 
             // Step 3: Check convergence periodically
             if ((iter + 1) % config.convergence_check_interval == 0) {
