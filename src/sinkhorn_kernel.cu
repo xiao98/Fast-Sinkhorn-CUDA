@@ -117,6 +117,22 @@ __device__ float blockReduceSum(float val) {
 }
 
 // ============================================================================
+// Online LogSumExp
+// ============================================================================
+
+/**
+ * @brief Fold one value into a running LogSumExp state.
+ *
+ * Maintains mx = max of the values seen and s = Σ exp(x_k - mx), so the
+ * matrix is read once instead of twice (max pass + sum pass).
+ * Start from mx = -FLT_MAX, s = 0; the result is mx + log(s).
+ */
+__device__ __forceinline__ void onlineLogSumExp(float& mx, float& s, float x) {
+    if (x > mx) { s = s * expf(mx - x) + 1.0f; mx = x; }
+    else        { s += expf(x - mx); }
+}
+
+// ============================================================================
 // Core Sinkhorn Kernels
 // ============================================================================
 
@@ -129,8 +145,9 @@ __device__ float blockReduceSum(float val) {
  * Uses the numerically stable LogSumExp:
  *   LSE(x) = max(x) + log(Σ exp(x_k - max(x)))
  *
- * Each block processes one row i, and threads within the block cooperate
- * to compute the reduction over columns j.
+ * Each block processes one row i. Every thread folds its share of the row
+ * into an online (max, sum) pair in a single pass; the block then reduces
+ * the maxima, rescales the partial sums to the row max and reduces those.
  *
  * @param[in]     C       Cost matrix [n × m]
  * @param[in]     log_nu  Log of target distribution [m]
@@ -152,11 +169,12 @@ __global__ void updateAlphaKernel(
     const float inv_eps = 1.0f / eps;
     const float* Ci = C + static_cast<size_t>(i) * m;  // Pointer to row i of cost matrix
 
-    // ---- Pass 1: Find max for numerical stability ----
+    // ---- Single pass: per-thread online LogSumExp (max, sum of exp(x - max)) ----
     float thread_max = -FLT_MAX;
+    float thread_sum = 0.0f;
     for (int j = threadIdx.x; j < m; j += blockDim.x) {
         float val = (beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_max = fmaxf(thread_max, val);
+        onlineLogSumExp(thread_max, thread_sum, val);
     }
     float row_max = blockReduceMax(thread_max);
 
@@ -166,13 +184,8 @@ __global__ void updateAlphaKernel(
     __syncthreads();
     row_max = s_max;
 
-    // ---- Pass 2: Compute stable sum of exp ----
-    float thread_sum = 0.0f;
-    for (int j = threadIdx.x; j < m; j += blockDim.x) {
-        float val = (beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_sum += expf(val - row_max);
-    }
-    float row_sum = blockReduceSum(thread_sum);
+    // ---- Rescale each thread's partial sum to the row max and reduce ----
+    float row_sum = blockReduceSum(thread_sum * expf(thread_max - row_max));
 
     // ---- Write result ----
     if (threadIdx.x == 0) {
@@ -217,8 +230,7 @@ __global__ void updateBetaPartialKernel(
     float s  = 0.0f;
     for (int i = i0; i < i1; ++i) {
         float x = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
-        if (x > mx) { s = s * expf(mx - x) + 1.0f; mx = x; }
-        else        { s += expf(x - mx); }
+        onlineLogSumExp(mx, s, x);
     }
 
     part[static_cast<size_t>(r) * m + j]     = mx;
@@ -280,11 +292,12 @@ __global__ void computeMarginalErrorKernel(
     const float inv_eps = 1.0f / eps;
     const float* Ci = C + static_cast<size_t>(i) * m;
 
-    // LogSumExp over j
+    // LogSumExp over j (single pass, see updateAlphaKernel)
     float thread_max = -FLT_MAX;
+    float thread_sum = 0.0f;
     for (int j = threadIdx.x; j < m; j += blockDim.x) {
         float val = (alpha[i] + beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_max = fmaxf(thread_max, val);
+        onlineLogSumExp(thread_max, thread_sum, val);
     }
     float row_max = blockReduceMax(thread_max);
 
@@ -293,12 +306,7 @@ __global__ void computeMarginalErrorKernel(
     __syncthreads();
     row_max = s_max;
 
-    float thread_sum = 0.0f;
-    for (int j = threadIdx.x; j < m; j += blockDim.x) {
-        float val = (alpha[i] + beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_sum += expf(val - row_max);
-    }
-    float row_sum = blockReduceSum(thread_sum);
+    float row_sum = blockReduceSum(thread_sum * expf(thread_max - row_max));
 
     if (threadIdx.x == 0) {
         // r_i = μ_i · exp(LSE) → in log: log_mu[i] + row_max + log(row_sum)

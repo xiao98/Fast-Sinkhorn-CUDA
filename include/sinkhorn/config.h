@@ -41,7 +41,7 @@ constexpr int kWarpSize = 32;
 
 /// β update: columns per block, and rows reduced by each thread
 constexpr int kBetaColBlock = 128;
-constexpr int kBetaRowChunk = 256;
+constexpr int kBetaRowChunk = 64;
 
 // ============================================================================
 // Solver Configuration
