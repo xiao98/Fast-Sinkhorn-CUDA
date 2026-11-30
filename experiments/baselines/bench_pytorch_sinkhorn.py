@@ -171,6 +171,7 @@ def run_benchmark(mu, nu, C, epsilon):
 # Main
 # ---------------------------------------------------------------------------
 def main():
+    global DTYPE, THRESHOLD, CONVERGENCE_CHECK_INTERVAL
     parser = argparse.ArgumentParser(
         description="Benchmark pure-PyTorch log-domain Sinkhorn (GPU) on 1-D Gaussian OT problems."
     )
@@ -189,7 +190,6 @@ def main():
     parser.add_argument("--output-name", type=str, default="baseline_pytorch.csv")
     args = parser.parse_args()
 
-    global DTYPE, THRESHOLD, CONVERGENCE_CHECK_INTERVAL
     DTYPE = torch.float32 if args.dtype == "float32" else torch.float64
     THRESHOLD = args.threshold
     CONVERGENCE_CHECK_INTERVAL = args.check_interval
