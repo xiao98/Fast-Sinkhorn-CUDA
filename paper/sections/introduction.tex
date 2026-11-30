@@ -20,11 +20,11 @@ Despite its popularity, practical deployment of the Sinkhorn algorithm on modern
 We present \textsc{FastSinkhorn}, a lightweight CUDA C++ library for entropic regularized optimal transport. Our contributions are:
 
 \begin{enumerate}
-    \item \textbf{Numerically stable GPU solver.} A log-domain Sinkhorn implementation with a two-pass LogSumExp reduction that operates entirely in log-space, handling regularization parameters as small as $\varepsilon = 10^{-4}$ without numerical failure.
+    \item \textbf{Numerically stable GPU solver.} A single-precision log-domain Sinkhorn implementation that stays finite for regularization parameters as small as $\varepsilon = 10^{-4}$, together with a characterization of the single-precision floor on the marginal error and a stopping rule that detects it.
 
-    \item \textbf{Warp-level GPU optimizations.} We exploit CUDA warp shuffle instructions (\texttt{\_\_shfl\_down\_sync}) for intra-warp reductions, combined with shared memory for cross-warp communication. This hierarchical reduction eliminates shared-memory bank conflicts within warps and makes the full solve $1.2\times$ faster than with pure shared-memory reductions.
+    \item \textbf{Memory-coalesced kernels.} We show that the column reduction of a row-major cost matrix is the bottleneck of a straightforward CUDA implementation, and replace it with a tiled kernel in which warps read contiguous segments; combined with a single-pass online LogSumExp for both updates, this makes the full solve $2.5$--$4\times$ faster for $n \geq 1024$. Warp shuffle instructions (\texttt{\_\_shfl\_down\_sync}) are used for the remaining in-block reductions.
 
-    \item \textbf{Comprehensive evaluation.} We provide extensive benchmarks against POT~\citep{flamary2021pot}, GeomLoss~\citep{feydy2019interpolating}, and PyTorch-based solvers, along with ablation studies quantifying the contribution of each optimization, numerical stability analysis, and real-world applications in image color transfer and point cloud matching.
+    \item \textbf{Evaluation.} We benchmark against a PyTorch log-domain solver under an identical stopping rule, POT~\citep{flamary2021pot} and GeomLoss~\citep{feydy2019interpolating}, with ablation studies quantifying each optimization, a numerical stability analysis, and applications in image color transfer and point cloud matching.
 \end{enumerate}
 
 Our solver is self-contained (no dependencies beyond the CUDA runtime), supports both pre-computed cost matrices and Euclidean point cloud inputs, and is publicly available under the MIT license.

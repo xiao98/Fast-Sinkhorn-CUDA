@@ -110,9 +110,16 @@ Memory bandwidth & 320 GB/s \\
 \section{Core Kernel Implementation}
 \label{app:kernel}
 
-For reference, we include the complete CUDA kernel for the $\balpha$-update (the $\bbeta$-update is analogous):
+For reference, we include the two update kernels. \texttt{onlineLogSumExp} implements Eq.~\eqref{eq:online_lse}; \texttt{blockReduceMax} and \texttt{blockReduceSum} are the hierarchical reductions of Section~\ref{sec:warp_reductions}.
 
 \begin{verbatim}
+__device__ __forceinline__
+void onlineLogSumExp(float& mx, float& s, float x) {
+    if (x > mx) { s = s * expf(mx - x) + 1.0f; mx = x; }
+    else        { s += expf(x - mx); }
+}
+
+// alpha update: one block per row
 __global__ void updateAlphaKernel(
     const float* C, const float* log_nu,
     const float* beta, float* alpha,
@@ -121,32 +128,62 @@ __global__ void updateAlphaKernel(
     const int i = blockIdx.x;
     if (i >= n) return;
     const float inv_eps = 1.0f / eps;
-    const float* Ci = C + i * m;
+    const float* Ci = C + (size_t)i * m;
 
-    // Pass 1: max for numerical stability
-    float thread_max = -FLT_MAX;
-    for (int j = threadIdx.x; j < m; j += blockDim.x) {
-        float val = (beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_max = fmaxf(thread_max, val);
-    }
+    float thread_max = -FLT_MAX, thread_sum = 0.0f;
+    for (int j = threadIdx.x; j < m; j += blockDim.x)
+        onlineLogSumExp(thread_max, thread_sum,
+            (beta[j] - Ci[j]) * inv_eps + log_nu[j]);
+
     float row_max = blockReduceMax(thread_max);
-
     __shared__ float s_max;
     if (threadIdx.x == 0) s_max = row_max;
     __syncthreads();
     row_max = s_max;
 
-    // Pass 2: stable sum
-    float thread_sum = 0.0f;
-    for (int j = threadIdx.x; j < m; j += blockDim.x) {
-        float val = (beta[j] - Ci[j]) * inv_eps + log_nu[j];
-        thread_sum += expf(val - row_max);
-    }
-    float row_sum = blockReduceSum(thread_sum);
-
-    if (threadIdx.x == 0) {
+    float row_sum = blockReduceSum(
+        thread_sum * expf(thread_max - row_max));
+    if (threadIdx.x == 0)
         alpha[i] = -eps * (row_max
                    + logf(fmaxf(row_sum, 1e-30f)));
-    }
+}
+
+// beta update, pass 1: one thread per (column, row chunk)
+// grid = (ceil(m / blockDim.x), ceil(n / chunk))
+__global__ void updateBetaPartialKernel(
+    const float* C, const float* log_mu,
+    const float* alpha, float* part,
+    int n, int m, float eps, int chunk)
+{
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= m) return;
+    const int r = blockIdx.y, R = gridDim.y;
+    const int i0 = r * chunk, i1 = min(n, i0 + chunk);
+    const float inv_eps = 1.0f / eps;
+
+    float mx = -FLT_MAX, s = 0.0f;
+    for (int i = i0; i < i1; ++i)
+        onlineLogSumExp(mx, s,
+            (alpha[i] - C[(size_t)i * m + j]) * inv_eps
+            + log_mu[i]);
+
+    part[(size_t)r * m + j]       = mx;
+    part[(size_t)(R + r) * m + j] = s;
+}
+
+// beta update, pass 2: one thread per column
+__global__ void updateBetaCombineKernel(
+    const float* part, float* beta,
+    int m, int R, float eps)
+{
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= m) return;
+    float M = -FLT_MAX, S = 0.0f;
+    for (int r = 0; r < R; ++r)
+        M = fmaxf(M, part[(size_t)r * m + j]);
+    for (int r = 0; r < R; ++r)
+        S += part[(size_t)(R + r) * m + j]
+           * expf(part[(size_t)r * m + j] - M);
+    beta[j] = -eps * (M + logf(fmaxf(S, 1e-30f)));
 }
 \end{verbatim}
