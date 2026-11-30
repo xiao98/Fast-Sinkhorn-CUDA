@@ -3,7 +3,7 @@
  * @brief Unit tests for the Sinkhorn solver.
  *
  * Validates correctness via several test cases:
- *   1. Identical distributions → zero transport cost
+ *   1. Identical distributions → transport cost of order ε (entropic blur)
  *   2. Known analytic solution for Dirac distributions
  *   3. Symmetry: W(μ,ν) = W(ν,μ)
  *   4. Marginal constraints satisfaction
@@ -94,9 +94,12 @@ void testIdenticalDistributions() {
     auto result = solver.solve(mu, mu, C, N, N);
 
     TEST_ASSERT(result.converged, "Solver converged");
-    TEST_ASSERT(result.transport_cost < 1e-3f,
-                "Transport cost ≈ 0 for identical distributions");
-    printf("    Cost = %.8f (should be ≈ 0)\n", result.transport_cost);
+    // The entropic plan is blurred at scale sqrt(ε), so <C,π> is not 0 but
+    // about ε/2 for a squared-Euclidean cost in 1D.
+    const float eps = makeConfig().epsilon;
+    TEST_ASSERT(result.transport_cost > 0.0f && result.transport_cost < eps,
+                "Transport cost is O(ε) for identical distributions");
+    printf("    Cost = %.8f (expected ≈ ε/2 = %.4f)\n", result.transport_cost, 0.5f * eps);
 }
 
 void testSymmetry() {

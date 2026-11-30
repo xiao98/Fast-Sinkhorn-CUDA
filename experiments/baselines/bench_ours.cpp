@@ -91,8 +91,6 @@ int main() {
     printf("  SM count:           %d\n", prop.multiProcessorCount);
     printf("  Global memory:      %.0f MB\n",
            prop.totalGlobalMem / (1024.0 * 1024.0));
-    printf("  Memory bandwidth:   %.0f GB/s\n",
-           2.0 * prop.memoryClockRate * (prop.memoryBusWidth / 8) / 1.0e6);
     printf("\n");
 
     // ------------------------------------------------------------------
