@@ -103,6 +103,10 @@ target_link_libraries(ablation_check_interval PRIVATE fast_sinkhorn)
 add_executable(kernel_timing experiments/ablation/kernel_timing.cpp)
 target_link_libraries(kernel_timing PRIVATE fast_sinkhorn)
 
+# Ablation: beta update memory access (strided vs column-coalesced)
+add_executable(ablation_beta_access experiments/ablation/ablation_beta_access.cu)
+target_link_libraries(ablation_beta_access PRIVATE fast_sinkhorn)
+
 # Stability experiment
 add_executable(stability_epsilon experiments/stability/stability_epsilon.cpp)
 target_link_libraries(stability_epsilon PRIVATE fast_sinkhorn)

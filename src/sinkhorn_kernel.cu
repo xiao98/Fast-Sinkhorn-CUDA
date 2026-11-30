@@ -12,8 +12,10 @@
  *      LogSumExp reductions; shared memory is only used to combine the
  *      per-warp results (one slot per warp).
  *
- *   3. One block per row/column — each block computes the full LogSumExp
- *      and writes the updated potential, with no host round-trip.
+ *   3. Coalesced access in both directions — the α update gives each row a
+ *      block (rows are contiguous); the β update gives each thread a column
+ *      and a chunk of rows, so warps read contiguous segments of the
+ *      row-major cost matrix instead of striding down a column.
  *
  * Mathematical background:
  *   The Sinkhorn algorithm solves: min_{π ∈ Π(μ,ν)} <C, π> + ε·KL(π | μ⊗ν)
@@ -179,49 +181,74 @@ __global__ void updateAlphaKernel(
 }
 
 /**
- * @brief Update β (target dual potential) — one column per block.
+ * @brief Update β (target dual potential), pass 1: partial LogSumExp.
  *
  * For each column j:
  *   β_j = -ε · LogSumExp_i( (α_i - C_{ij}) / ε + log(μ_i) )
  *
- * Each block processes one column j, threads reduce over rows i.
+ * C is row-major, so a column is strided in memory. Instead of giving each
+ * column its own block (every thread then touches a different cache line),
+ * each thread owns one column and a chunk of rows: the threads of a warp own
+ * adjacent columns and walk down the rows together, so every load of C is a
+ * contiguous, coalesced segment.
+ *
+ * Grid:  (ceil(m / blockDim.x), ceil(n / chunk))
+ * Each thread reduces its rows with an online LogSumExp (running max mx and
+ * sum s of exp(x - mx)) and writes the pair to
+ *   part[r*m + j] = mx,  part[(R + r)*m + j] = s      (R = number of chunks)
  */
-__global__ void updateBetaKernel(
+__global__ void updateBetaPartialKernel(
     const float* __restrict__ C,
     const float* __restrict__ log_mu,
     const float* __restrict__ alpha,
-    float*       __restrict__ beta,
-    int n, int m, float eps)
+    float*       __restrict__ part,
+    int n, int m, float eps, int chunk)
 {
-    const int j = blockIdx.x;  // Column index
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;  // Column index
     if (j >= m) return;
 
+    const int r  = blockIdx.y;                            // Row chunk index
+    const int R  = gridDim.y;
+    const int i0 = r * chunk;
+    const int i1 = min(n, i0 + chunk);
     const float inv_eps = 1.0f / eps;
 
-    // ---- Pass 1: Find max ----
-    float thread_max = -FLT_MAX;
-    for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        float val = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
-        thread_max = fmaxf(thread_max, val);
+    float mx = -FLT_MAX;
+    float s  = 0.0f;
+    for (int i = i0; i < i1; ++i) {
+        float x = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
+        if (x > mx) { s = s * expf(mx - x) + 1.0f; mx = x; }
+        else        { s += expf(x - mx); }
     }
-    float col_max = blockReduceMax(thread_max);
 
-    __shared__ float s_max;
-    if (threadIdx.x == 0) s_max = col_max;
-    __syncthreads();
-    col_max = s_max;
+    part[static_cast<size_t>(r) * m + j]     = mx;
+    part[static_cast<size_t>(R + r) * m + j] = s;
+}
 
-    // ---- Pass 2: Stable sum ----
-    float thread_sum = 0.0f;
-    for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        float val = (alpha[i] - C[static_cast<size_t>(i) * m + j]) * inv_eps + log_mu[i];
-        thread_sum += expf(val - col_max);
-    }
-    float col_sum = blockReduceSum(thread_sum);
+/**
+ * @brief Update β, pass 2: combine the per-chunk (max, sum) pairs.
+ *
+ * One thread per column: M = max_r mx_r, S = Σ_r s_r · exp(mx_r - M),
+ * β_j = -ε · (M + log S).
+ */
+__global__ void updateBetaCombineKernel(
+    const float* __restrict__ part,
+    float*       __restrict__ beta,
+    int m, int R, float eps)
+{
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= m) return;
 
-    if (threadIdx.x == 0) {
-        beta[j] = -eps * (col_max + logf(fmaxf(col_sum, 1e-30f)));
-    }
+    float M = -FLT_MAX;
+    for (int r = 0; r < R; ++r)
+        M = fmaxf(M, part[static_cast<size_t>(r) * m + j]);
+
+    float S = 0.0f;
+    for (int r = 0; r < R; ++r)
+        S += part[static_cast<size_t>(R + r) * m + j]
+           * expf(part[static_cast<size_t>(r) * m + j] - M);
+
+    beta[j] = -eps * (M + logf(fmaxf(S, 1e-30f)));
 }
 
 // ============================================================================
@@ -383,12 +410,35 @@ void launchUpdateAlpha(
     CUDA_CHECK(cudaGetLastError());
 }
 
+size_t betaWorkspaceSize(int n, int m, int chunk) {
+    const size_t R = (static_cast<size_t>(n) + chunk - 1) / chunk;
+    return 2 * R * m;
+}
+
+size_t betaWorkspaceSize(int n, int m) {
+    return betaWorkspaceSize(n, m, kBetaRowChunk);
+}
+
+void launchUpdateBetaChunked(
+    const float* d_C, const float* d_log_mu, const float* d_alpha,
+    float* d_beta, float* d_work, int n, int m, float eps, int chunk)
+{
+    const int R = (n + chunk - 1) / chunk;
+    const int col_blocks = (m + kBetaColBlock - 1) / kBetaColBlock;
+
+    updateBetaPartialKernel<<<dim3(col_blocks, R), kBetaColBlock>>>(
+        d_C, d_log_mu, d_alpha, d_work, n, m, eps, chunk);
+    CUDA_CHECK(cudaGetLastError());
+
+    updateBetaCombineKernel<<<col_blocks, kBetaColBlock>>>(d_work, d_beta, m, R, eps);
+    CUDA_CHECK(cudaGetLastError());
+}
+
 void launchUpdateBeta(
     const float* d_C, const float* d_log_mu, const float* d_alpha,
-    float* d_beta, int n, int m, float eps)
+    float* d_beta, float* d_work, int n, int m, float eps)
 {
-    updateBetaKernel<<<m, kBlockSize>>>(d_C, d_log_mu, d_alpha, d_beta, n, m, eps);
-    CUDA_CHECK(cudaGetLastError());
+    launchUpdateBetaChunked(d_C, d_log_mu, d_alpha, d_beta, d_work, n, m, eps, kBetaRowChunk);
 }
 
 float launchComputeMarginalError(

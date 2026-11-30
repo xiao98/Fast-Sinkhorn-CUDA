@@ -1,7 +1,6 @@
 /**
  * @file kernel_timing.cpp
- * @brief Times the alpha (row-wise) and beta (column-wise) update kernels
- *        separately, to quantify the cost of strided column access.
+ * @brief Times the alpha (row) and beta (column) update kernels separately.
  */
 
 #include <cuda_runtime.h>
@@ -11,7 +10,8 @@
 
 namespace fastsinkhorn {
 void launchUpdateAlpha(const float*, const float*, const float*, float*, int, int, float);
-void launchUpdateBeta(const float*, const float*, const float*, float*, int, int, float);
+void launchUpdateBeta(const float*, const float*, const float*, float*, float*, int, int, float);
+size_t betaWorkspaceSize(int n, int m);
 }
 using namespace fastsinkhorn;
 
@@ -25,11 +25,12 @@ int main() {
                 C[static_cast<size_t>(i) * N + j] = d * d;
             }
         std::vector<float> logw(N, -logf(float(N)));
-        float *d_C, *d_logw, *d_a, *d_b;
+        float *d_C, *d_logw, *d_a, *d_b, *d_work;
         cudaMalloc(&d_C, C.size() * sizeof(float));
         cudaMalloc(&d_logw, N * sizeof(float));
         cudaMalloc(&d_a, N * sizeof(float));
         cudaMalloc(&d_b, N * sizeof(float));
+        cudaMalloc(&d_work, betaWorkspaceSize(N, N) * sizeof(float));
         cudaMemcpy(d_C, C.data(), C.size() * sizeof(float), cudaMemcpyHostToDevice);
         cudaMemcpy(d_logw, logw.data(), N * sizeof(float), cudaMemcpyHostToDevice);
         cudaMemset(d_a, 0, N * sizeof(float));
@@ -44,7 +45,7 @@ int main() {
             cudaEventRecord(t0);
             for (int r = 0; r < reps; ++r) {
                 if (which == 0) launchUpdateAlpha(d_C, d_logw, d_b, d_a, N, N, 0.01f);
-                else            launchUpdateBeta(d_C, d_logw, d_a, d_b, N, N, 0.01f);
+                else            launchUpdateBeta(d_C, d_logw, d_a, d_b, d_work, N, N, 0.01f);
             }
             cudaEventRecord(t1);
             cudaEventSynchronize(t1);
@@ -52,7 +53,7 @@ int main() {
         }
         printf("N=%5d  alpha %.3f ms/iter  beta %.3f ms/iter  (beta/alpha = %.2fx)\n",
                N, ms_alpha / reps, ms_beta / reps, ms_beta / ms_alpha);
-        cudaFree(d_C); cudaFree(d_logw); cudaFree(d_a); cudaFree(d_b);
+        cudaFree(d_C); cudaFree(d_logw); cudaFree(d_a); cudaFree(d_b); cudaFree(d_work);
         cudaEventDestroy(t0); cudaEventDestroy(t1);
     }
     return 0;
