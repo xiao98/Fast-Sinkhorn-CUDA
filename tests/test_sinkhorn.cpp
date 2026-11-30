@@ -341,8 +341,8 @@ void testPrecisionFloor() {
     auto result = solver.solve(mu, nu, C, N, N);
     printf("    iterations=%d error=%.2e\n", result.iterations, result.marginal_error);
 
-    TEST_ASSERT(!result.converged && result.precision_limited,
-                "Flagged as precision-limited, not converged");
+    TEST_ASSERT(!result.converged && result.stalled,
+                "Flagged as stalled, not converged");
     TEST_ASSERT(result.iterations < 500, "Stopped early instead of running max_iterations");
     TEST_ASSERT(result.marginal_error < 1e-5f, "Error at the floor is still small");
 }

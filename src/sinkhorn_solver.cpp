@@ -174,6 +174,7 @@ struct SinkhornSolver::Impl {
         // a floor of roughly 1e-7 * max|potential| / ε. Once it stops improving
         // further iterations are wasted, so we stop and flag the result.
         const int kStallWindow = 50;      // iterations without improvement
+        const float kStallMaxError = 1e-3f;  // never cut off a slow start
         float best_error = std::numeric_limits<float>::infinity();
         int best_iter = 0;
 
@@ -209,8 +210,8 @@ struct SinkhornSolver::Impl {
                 if (error < 0.99f * best_error) {
                     best_error = error;
                     best_iter = iter;
-                } else if (iter - best_iter >= kStallWindow) {
-                    result.precision_limited = true;
+                } else if (best_error < kStallMaxError && iter - best_iter >= kStallWindow) {
+                    result.stalled = true;
                     ++iter;
                     break;
                 }

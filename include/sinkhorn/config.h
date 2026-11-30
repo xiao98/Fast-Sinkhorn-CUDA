@@ -66,7 +66,7 @@ struct SinkhornConfig {
     /// grows with problem size and 1/ε (measured on a T4: ~3e-7 for n=256,
     /// ε=0.1; ~2e-6 for n=4096; ~4e-6 for ε=0.001). If the threshold is below
     /// that floor the solver stops once the error stagnates and sets
-    /// SinkhornResult::precision_limited instead of converged.
+    /// SinkhornResult::stalled instead of converged.
     float convergence_threshold = 1e-6f;
 
     /// Check convergence every N iterations (avoid frequent GPU→CPU transfers)
@@ -99,10 +99,11 @@ struct SinkhornResult {
     /// Whether the marginal error dropped below convergence_threshold
     bool converged = false;
 
-    /// True if the solver stopped because the marginal error stagnated at the
-    /// float32 precision floor, above convergence_threshold. The potentials
-    /// are then as accurate as single precision allows.
-    bool precision_limited = false;
+    /// True if the solver stopped early because the marginal error (already
+    /// below 1e-3) stopped improving while still above convergence_threshold.
+    /// This is the float32 precision floor: the potentials are as accurate as
+    /// single precision allows for this problem.
+    bool stalled = false;
 
     /// Total GPU computation time in milliseconds
     float elapsed_ms = 0.0f;
