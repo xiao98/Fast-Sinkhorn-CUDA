@@ -110,9 +110,9 @@ Starting from $\alpha^{(0)} = 0, \beta^{(0)} = 0$.
 
 **Theorem (Convergence Rate).** The Sinkhorn algorithm converges linearly:
 
-$$\|\alpha^{(k)} - \alpha^*\|_\infty \leq \lambda^k \|\alpha^{(0)} - \alpha^*\|_\infty$$
+$$\mathrm{osc}(\beta^{(k)} - \beta^*) \leq \lambda^{2k}\, \mathrm{osc}(\beta^{(0)} - \beta^*), \qquad \mathrm{osc}(x) = \max_i x_i - \min_i x_i$$
 
-where the contraction rate $\lambda = e^{-2R/\varepsilon}$ and $R = \max_{i,j} C_{ij} - \min_{i,j} C_{ij}$.
+where the contraction rate satisfies $\lambda \leq \tanh\!\left(\frac{R}{2\varepsilon}\right) < 1$ and $R = \max_{i,j} C_{ij} - \min_{i,j} C_{ij}$ (Birkhoff contraction in the Hilbert projective metric; a worst-case bound).
 
 > **Key insight for GPU:** Smaller $\varepsilon$ → slower convergence ($\lambda \to 1$). This is the fundamental trade-off: approximation quality vs. computation cost.
 

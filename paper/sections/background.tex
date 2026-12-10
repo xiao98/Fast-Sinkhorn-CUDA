@@ -54,9 +54,9 @@ starting from $\balpha^{(0)} = \mathbf{0}$, $\bbeta^{(0)} = \mathbf{0}$.
 
 \begin{theorem}[Linear convergence {\citep[Theorem~4.2]{peyre2019computational}}]
 \label{thm:convergence}
-The Sinkhorn iterates converge linearly:
-$\|\balpha^{(k)} - \balpha^*\|_\infty \leq \lambda^k \|\balpha^{(0)} - \balpha^*\|_\infty$,
-where $\lambda = e^{-2R/\eps}$ and $R = \max_{i,j} C_{ij} - \min_{i,j} C_{ij}$ is the cost range.
+Let $\mathrm{osc}(x) = \max_i x_i - \min_i x_i$ and let $(\balpha^*, \bbeta^*)$ be optimal dual potentials. The Sinkhorn iterates converge linearly:
+$\mathrm{osc}(\bbeta^{(k)} - \bbeta^*) \leq \lambda^{2k}\, \mathrm{osc}(\bbeta^{(0)} - \bbeta^*)$,
+where $\lambda \leq \tanh\!\left(\frac{R}{2\eps}\right) < 1$ and $R = \max_{i,j} C_{ij} - \min_{i,j} C_{ij}$ is the cost range.
 \end{theorem}
 
-The contraction rate $\lambda$ approaches 1 as $\eps \to 0$, revealing the fundamental tension: smaller $\eps$ yields a better OT approximation but requires more iterations.
+Since $1 - \tanh(R/2\eps) \approx 2e^{-R/\eps}$, this worst-case contraction rate approaches 1 exponentially fast as $\eps \to 0$, revealing the fundamental tension: smaller $\eps$ yields a better OT approximation but requires more iterations. The bound is pessimistic; the iteration counts we observe (Section~\ref{sec:experiments}) grow far more slowly.
